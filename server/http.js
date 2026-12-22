@@ -181,13 +181,22 @@ async function once(url, opts) {
 }
 
 export function describeStatus(status) {
-  if (status === 202) return 'The site asked for a browser check (HTTP 202)';
+  if (status === 202) return 'The site asked for a human check (HTTP 202)';
   if (status === 429) return 'Rate limited by the source (HTTP 429)';
   if (status === 401) return 'The source asks for a sign-in (HTTP 401)';
   if (status === 403) return 'Blocked by the source (HTTP 403)';
   if (status === 451) return 'The source may not show this for legal reasons (HTTP 451)';
   if (status >= 500) return `Source unavailable (HTTP ${status})`;
   return `Unexpected response (HTTP ${status})`;
+}
+
+// Pages that ask the visitor to prove they are human. Footprint does not try to get past them.
+const HUMAN_CHECK = /<title[^>]*>\s*(?:just a moment\.\.\.|client challenge|making sure you(?:&#39;|')re not a bot|attention required! \| cloudflare|[^<]*verify you are (?:a )?human)/i;
+
+/** An empty page or a human check says nothing about the search, so both count as failures. */
+export function assertAnswer(r) {
+  if (!r.text.trim()) throw new Error('The source sent an empty answer');
+  if (HUMAN_CHECK.test(r.text.slice(0, 50_000))) throw new Error('The site asked for a human check, so this could not be looked up');
 }
 
 /**
@@ -198,10 +207,11 @@ export function createHttp(signal) {
   async function json(url, opts = {}) {
     const { notFound = [404], ...rest } = opts;
     const r = await request(url, { signal, ...rest, headers: { accept: 'application/json', ...(rest.headers || {}) } });
-    if (notFound.includes(r.status)) return null;
+    if (notFound.includes(r.status) || r.status === 204) return null;
     if (!r.ok) throw new HttpError(r.status, describeStatus(r.status));
+    assertAnswer(r);
     const t = r.text.trim();
-    if (!t || t === 'null') return null;
+    if (t === 'null') return null;
     try {
       return JSON.parse(t);
     } catch {
@@ -209,11 +219,22 @@ export function createHttp(signal) {
     }
   }
 
+  /**
+   * For search addresses. They exist whether or not anything matches, so "404" means that the
+   * lookup failed, not that there is nothing to find.
+   */
+  async function search(url, opts = {}) {
+    const answer = await json(url, { ...opts, notFound: [] });
+    if (answer === null) throw new Error('The source sent an empty answer');
+    return answer;
+  }
+
   async function text(url, opts = {}) {
     const { notFound = [404, 410], ...rest } = opts;
     const r = await request(url, { signal, ...rest });
     if (notFound.includes(r.status)) return null;
     if (!r.ok) throw new HttpError(r.status, describeStatus(r.status));
+    assertAnswer(r);
     return r;
   }
 
@@ -221,7 +242,7 @@ export function createHttp(signal) {
     return request(url, { signal, ...opts });
   }
 
-  return { json, text, raw, signal };
+  return { json, search, text, raw, signal };
 }
 
 // ---------------------------------------------------------------- SSRF guard

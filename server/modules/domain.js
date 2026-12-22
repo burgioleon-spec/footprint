@@ -277,16 +277,16 @@ export default [
     timeout: 30000,
     test: { positive: 'mozilla.org' },
     async run({ query, http }) {
-      let all;
+      const limits = { timeout: 14000, cacheTtl: 3600e3, maxBytes: 20_000_000 };
       let source = 'crt.sh';
-      try {
-        all = await http.json(`https://crt.sh/?q=${enc(`%.${query}`)}&output=json`, { timeout: 14000, cacheTtl: 3600e3, maxBytes: 20_000_000 });
-      } catch {
+      let all = await http.search(`https://crt.sh/?q=${enc(`%.${query}`)}&output=json`, limits).catch(() => []);
+      // crt.sh is often overloaded, so only believe "no certificates" if the second source agrees.
+      if (!all.length) {
         source = 'Cert Spotter';
-        const list = await http.json(`https://api.certspotter.com/v1/issuances?domain=${enc(query)}&include_subdomains=true&expand=dns_names&expand=issuer`, { timeout: 14000, cacheTtl: 3600e3, maxBytes: 20_000_000 });
-        all = (list || []).map((c) => ({ name_value: (c.dns_names || []).join('\n'), not_before: c.not_before, issuer_name: c.issuer?.name }));
+        const list = await http.search(`https://api.certspotter.com/v1/issuances?domain=${enc(query)}&include_subdomains=true&expand=dns_names&expand=issuer`, limits);
+        all = list.map((c) => ({ name_value: (c.dns_names || []).join('\n'), not_before: c.not_before, issuer_name: c.issuer?.name }));
       }
-      if (!Array.isArray(all) || !all.length) return null;
+      if (!all.length) return null;
       const names = unique(
         all
           .flatMap((r) => String(r.name_value || '').split('\n'))
@@ -297,7 +297,7 @@ export default [
       const issuers = unique(all.map((r) => (String(r.issuer_name).match(/O=([^,]+)/) || [])[1]?.replace(/"/g, ''))).slice(0, 6);
       return {
         profile_url: `https://crt.sh/?q=${enc(`%.${query}`)}`,
-        extra: { Source: source === 'crt.sh' ? 'crt.sh (all logged certificates)' : 'Cert Spotter (current certificates; crt.sh did not answer)', Certificates: all.length, Subdomains: names.length, 'Subdomain list': names.slice(0, 60).join(', '), Issuers: issuers.join(', ') || undefined, 'First certificate': iso(dates[0]), 'Latest certificate': iso(dates[dates.length - 1]) },
+        extra: { Source: source === 'crt.sh' ? 'crt.sh (all logged certificates)' : 'Cert Spotter (current certificates; crt.sh had no answer)', Certificates: all.length, Subdomains: names.length, 'Subdomain list': names.slice(0, 60).join(', '), Issuers: issuers.join(', ') || undefined, 'First certificate': iso(dates[0]), 'Latest certificate': iso(dates[dates.length - 1]) },
         events: [source === 'crt.sh' && dates[0] && { date: dates[0], title: `First TLS certificate issued for ${query}` }],
         pivots: names.filter((n) => n !== query).slice(0, 12).map((n) => ({ type: 'domain', value: n, label: 'Subdomain' })),
         raw: { subdomains: names.slice(0, 500), certificates: all.length },
@@ -313,7 +313,7 @@ export default [
     test: { positive: 'mozilla.org' },
     async run({ query, http }) {
       const base = `https://web.archive.org/cdx/search/cdx?url=${enc(query)}&output=json&fl=timestamp,original,statuscode`;
-      const [first, last] = await Promise.all([http.json(`${base}&limit=1`, { timeout: 25000 }), http.json(`${base}&limit=-1`, { timeout: 25000 }).catch(() => null)]);
+      const [first, last] = await Promise.all([http.search(`${base}&limit=1`, { timeout: 25000 }), http.search(`${base}&limit=-1`, { timeout: 25000 }).catch(() => null)]);
       if (!Array.isArray(first) || first.length < 2) return null;
       const ts = (row) => row && `${row[0].slice(0, 4)}-${row[0].slice(4, 6)}-${row[0].slice(6, 8)}T${row[0].slice(8, 10) || '00'}:${row[0].slice(10, 12) || '00'}:00Z`;
       const f = ts(first[1]);
@@ -339,7 +339,7 @@ export default [
     test: { positive: 'mozilla.org' },
     async run({ query, http, env }) {
       const headers = env.URLSCAN_API_KEY ? { 'api-key': env.URLSCAN_API_KEY } : {};
-      const r = await http.json(`https://urlscan.io/api/v1/search/?q=${enc(`domain:${query}`)}&size=20`, { headers });
+      const r = await http.search(`https://urlscan.io/api/v1/search/?q=${enc(`domain:${query}`)}&size=20`, { headers });
       const rows = r?.results || [];
       if (!rows.length) return null;
       const ips = unique(rows.map((x) => x.page?.ip)).slice(0, 6);

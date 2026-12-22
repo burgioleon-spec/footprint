@@ -114,6 +114,9 @@ export function country(code) {
   }
 }
 
+/** For a page that shows neither what was looked for nor the site's own "no such page". */
+export const unreadable = () => new Error('The site sent a page that Footprint cannot read');
+
 // Second-level labels that act like a top-level domain under a country code (example.co.uk).
 const SECOND_LEVEL = new Set('ac co com edu gob go gouv gov ltd me mil ne net nhs nom or org plc sch'.split(' '));
 

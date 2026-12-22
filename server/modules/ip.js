@@ -242,7 +242,7 @@ export default [
     requires: ['ABUSEIPDB_API_KEY'],
     test: { positive: '8.8.8.8' },
     async run({ query, http, env }) {
-      const r = await http.json(`https://api.abuseipdb.com/api/v2/check?ipAddress=${enc(query)}&maxAgeInDays=365`, { headers: { key: env.ABUSEIPDB_API_KEY } });
+      const r = await http.search(`https://api.abuseipdb.com/api/v2/check?ipAddress=${enc(query)}&maxAgeInDays=365`, { headers: { key: env.ABUSEIPDB_API_KEY } });
       const d = r?.data;
       if (!d) return null;
       return {

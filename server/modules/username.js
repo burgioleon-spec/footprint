@@ -1,5 +1,5 @@
 // Username lookups: public profile APIs and public profile pages.
-import { enc, iso, stripHtml, metaContent, decodeEntities, htmlTitle, nextData, parseCount, NEG_USERNAME, linksToPivots, socialPivot, unique } from './util.js';
+import { enc, iso, stripHtml, metaContent, decodeEntities, htmlTitle, nextData, parseCount, NEG_USERNAME, linksToPivots, socialPivot, unique, unreadable } from './util.js';
 import { ALL_TEXT, site } from './site.js';
 import { HttpError, describeStatus } from '../http.js';
 
@@ -48,7 +48,7 @@ export default [
     types: ['username'],
     test: { positive: 'gitlab-bot', negative: NEG_USERNAME },
     async run({ query, http }) {
-      const list = await http.json(`https://gitlab.com/api/v4/users?username=${enc(query)}`);
+      const list = await http.search(`https://gitlab.com/api/v4/users?username=${enc(query)}`);
       if (!Array.isArray(list) || !list.length) return null;
       let d = list[0];
       try {
@@ -135,7 +135,7 @@ export default [
     test: { positive: 'chris', negative: NEG_USERNAME },
     async run({ query, http }) {
       if (!/^[a-z0-9_]{2,16}$/i.test(query)) return null;
-      const r = await http.json(`https://keybase.io/_/api/1.0/user/lookup.json?usernames=${enc(query.toLowerCase())}`);
+      const r = await http.search(`https://keybase.io/_/api/1.0/user/lookup.json?usernames=${enc(query.toLowerCase())}`);
       if (!r || (r.status && r.status.code !== 0)) {
         if (r?.status?.name === 'NOT_FOUND' || r?.status?.code === 205 || !r) return null;
         throw new Error(r.status.desc || 'Keybase lookup failed');
@@ -419,6 +419,7 @@ export default [
       if (!r) return null;
       const html = r.text;
       const title = html.match(/<div class="tgme_page_title"[^>]*>\s*<span[^>]*>([\s\S]*?)<\/span>/)?.[1];
+      if (!title && !/^Telegram:/.test(htmlTitle(html) || '')) throw unreadable();
       if (!title) return null;
       const extra = stripHtml(html.match(/<div class="tgme_page_extra">([\s\S]*?)<\/div>/)?.[1]);
       const desc = stripHtml(html.match(/<div class="tgme_page_description[^"]*"[^>]*>([\s\S]*?)<\/div>/)?.[1]);
@@ -448,7 +449,8 @@ export default [
       const r = await http.text(`https://steamcommunity.com/id/${enc(query)}/?xml=1`);
       if (!r) return null;
       const x = r.text;
-      if (/<error>/i.test(x) || !/<steamID64>/.test(x)) return null;
+      if (/<error>/i.test(x)) return null;
+      if (!/<steamID64>/.test(x)) throw unreadable();
       const tag = (n) => {
         const m = x.match(new RegExp(`<${n}>(?:<!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?</${n}>`));
         return m ? decodeEntities(m[1]).trim() || undefined : undefined;
@@ -484,7 +486,7 @@ export default [
       if (/consent\.(youtube|google)\./.test(r.url)) throw new Error('YouTube showed a consent page, so the channel could not be checked');
       const html = r.text;
       const channelId = html.match(/"(?:externalId|channelId)":"(UC[\w-]{22})"/)?.[1] || html.match(/<meta itemprop="identifier" content="(UC[\w-]{22})"/)?.[1];
-      if (!channelId) return null;
+      if (!channelId) throw unreadable();
       const subs = html.match(/"subscriberCountText":\{[^}]*?"simpleText":"([^"]+)"/)?.[1] || html.match(/"content":"([\d.,]+[KMB]?) subscribers"/)?.[1] || html.match(/([\d.,]+[KMB]?) subscribers/)?.[1];
       return {
         id: channelId,
@@ -510,6 +512,7 @@ export default [
       const r = await http.text(`https://soundcloud.com/${enc(query.toLowerCase())}`, { browser: true });
       if (!r) return null;
       const hyd = r.text.match(/window\.__sc_hydration\s*=\s*(\[[\s\S]*?\]);\s*<\/script>/)?.[1];
+      if (!hyd) throw unreadable();
       let user;
       try {
         user = JSON.parse(hyd).find((e) => e.hydratable === 'user')?.data;
@@ -545,7 +548,9 @@ export default [
       if (!/^[\w.]{2,30}$/.test(query)) return null;
       const r = await http.text(`https://linktr.ee/${enc(query)}`, { browser: true });
       if (!r) return null;
-      const pp = nextData(r.text)?.props?.pageProps;
+      const data = nextData(r.text);
+      if (!data) throw unreadable();
+      const pp = data.props?.pageProps;
       const acc = pp?.account;
       if (!acc || !acc.username) return null;
       const links = (pp.links || acc.links || []).filter((l) => l && l.url).map((l) => ({ label: l.title || l.url, url: l.url }));
@@ -571,11 +576,20 @@ export default [
     name: 'PyPI',
     category: 'Development',
     types: ['username'],
-    test: { positive: 'dstufft', negative: NEG_USERNAME },
+    test: { positive: 'dstufft' }, // for a name that nobody uses, PyPI asks for a human check
     async run({ query, http }) {
       if (!/^[\w.-]{2,50}$/.test(query)) return null;
-      const r = await http.text(`https://pypi.org/user/${enc(query)}/`, { browser: true });
-      if (!r || !/author-profile/.test(r.text)) return null;
+      let r;
+      try {
+        r = await http.text(`https://pypi.org/user/${enc(query)}/`, { browser: true });
+      } catch (err) {
+        // Most profile pages come with a human check. PyPI's official interface still lists the packages.
+        const names = await pypiPackages(query, http);
+        if (!names.length) throw new Error(`${err.message}. PyPI lists no packages by this name`);
+        return { username: query, profile_url: `https://pypi.org/user/${query}/`, extra: { Projects: names.length, 'Project names': names.slice(0, 15).join(', ') }, raw: { projects: names } };
+      }
+      if (!r) return null;
+      if (!/author-profile/.test(r.text)) throw unreadable();
       const html = r.text;
       const name = stripHtml(html.match(/<h1 class="author-profile__name">([\s\S]*?)<\/h1>/)?.[1]);
       const joined = html.match(/<time[^>]*datetime="([^"]+)"/)?.[1];
@@ -601,7 +615,7 @@ export default [
     async run({ query, http }) {
       const u = query.toLowerCase();
       if (!/^[a-z0-9._-]{1,214}$/.test(u)) return null;
-      const r = await http.json(`https://registry.npmjs.org/-/v1/search?text=maintainer:${enc(u)}&size=25`);
+      const r = await http.search(`https://registry.npmjs.org/-/v1/search?text=maintainer:${enc(u)}&size=25`);
       if (!r || !r.total) return null;
       const pkgs = r.objects.map((o) => o.package);
       const people = pkgs.flatMap((p) => [...(p.maintainers || []), p.publisher].filter(Boolean)).filter((m) => m.username?.toLowerCase() === u);
@@ -625,7 +639,7 @@ export default [
     types: ['username'],
     test: { positive: 'Jimbo_Wales', negative: NEG_USERNAME },
     async run({ query, http }) {
-      const r = await http.json(`https://en.wikipedia.org/w/api.php?action=query&list=users|usercontribs&ususers=${enc(query)}&ucuser=${enc(query)}&uclimit=1&usprop=editcount|registration|gender|groups|blockinfo&format=json&formatversion=2`, { notFound: [404, 400] });
+      const r = await http.search(`https://en.wikipedia.org/w/api.php?action=query&list=users|usercontribs&ususers=${enc(query)}&ucuser=${enc(query)}&uclimit=1&usprop=editcount|registration|gender|groups|blockinfo&format=json&formatversion=2`, { notFound: [404, 400] });
       const u = r?.query?.users?.[0];
       if (!u || u.missing || u.invalid) return null;
       const last = r.query.usercontribs?.[0];
@@ -684,7 +698,7 @@ export default [
     test: { positive: 'Roblox', negative: NEG_USERNAME },
     async run({ query, http }) {
       if (!/^\w{3,20}$/.test(query)) return null;
-      const r = await http.json('https://users.roblox.com/v1/usernames/users', { method: 'POST', body: { usernames: [query], excludeBannedUsers: false } });
+      const r = await http.search('https://users.roblox.com/v1/usernames/users', { method: 'POST', body: { usernames: [query], excludeBannedUsers: false } });
       const u = r?.data?.[0];
       if (!u) return null;
       const [d, thumb, followers] = await Promise.all([
@@ -764,7 +778,8 @@ export default [
     async run({ query, http }) {
       if (!/^[\w.-]{1,40}$/.test(query)) return null;
       const r = await http.text(`https://medium.com/feed/@${enc(query)}`, { browser: true });
-      if (!r || !/<rss/i.test(r.text)) return null;
+      if (!r) return null;
+      if (!/<rss/i.test(r.text)) throw unreadable();
       const x = r.text;
       const title = decodeEntities(x.match(/<title><!\[CDATA\[([\s\S]*?)\]\]><\/title>/)?.[1] || x.match(/<title>([\s\S]*?)<\/title>/)?.[1] || '');
       const items = [...x.matchAll(/<item>[\s\S]*?<title><!\[CDATA\[([\s\S]*?)\]\]><\/title>[\s\S]*?<pubDate>([^<]+)<\/pubDate>/g)];
@@ -813,7 +828,7 @@ export default [
     async run({ query, http }) {
       if (!/^[\w-]{3,30}$/.test(query)) return null;
       const q = 'query u($username: String!) { matchedUser(username: $username) { username profile { realName userAvatar aboutMe countryName company school websites ranking reputation } submitStats { acSubmissionNum { difficulty count } } } }';
-      const r = await http.json('https://leetcode.com/graphql', { method: 'POST', body: { query: q, variables: { username: query } }, headers: { referer: 'https://leetcode.com/' }, browser: true });
+      const r = await http.search('https://leetcode.com/graphql', { method: 'POST', body: { query: q, variables: { username: query } }, headers: { referer: 'https://leetcode.com/' }, browser: true });
       const u = r?.data?.matchedUser;
       if (!u) return null;
       const p = u.profile || {};
@@ -980,7 +995,7 @@ export default [
     async run({ query, http, env }) {
       if (!/^\w{3,25}$/.test(query)) return null;
       const token = await twitchToken(http, env);
-      const r = await http.json(`https://api.twitch.tv/helix/users?login=${enc(query.toLowerCase())}`, { headers: { 'client-id': env.TWITCH_CLIENT_ID, authorization: `Bearer ${token}` } });
+      const r = await http.search(`https://api.twitch.tv/helix/users?login=${enc(query.toLowerCase())}`, { headers: { 'client-id': env.TWITCH_CLIENT_ID, authorization: `Bearer ${token}` } });
       const d = r?.data?.[0];
       if (!d) return null;
       return {
@@ -1100,7 +1115,7 @@ export default [
 async function malPage(name, http) {
   const r = await http.text(`https://myanimelist.net/profile/${enc(name)}`, { browser: true, timeout: 12000 });
   if (!r) return null;
-  if (!/'s Profile/i.test(htmlTitle(r.text) || '')) throw new Error('Jikan did not answer, and MyAnimeList asked for a browser check');
+  if (!/'s Profile/i.test(htmlTitle(r.text) || '')) throw new Error('Jikan did not answer, and MyAnimeList asked for a human check');
   const html = r.text;
   const field = (label) => stripHtml(html.match(new RegExp(`user-status-title[^>]*>${label}</span>\\s*<span[^>]*>([\\s\\S]*?)</span>`))?.[1]);
   return {
@@ -1134,4 +1149,15 @@ async function twitchToken(http, env) {
   if (!r?.access_token) throw new HttpError(401, 'Twitch refused the key');
   twitchCache = { token: r.access_token, expires: Date.now() + (r.expires_in - 300) * 1000 };
   return twitchCache.token;
+}
+
+/** The names of the packages a person looks after, from PyPI's official XML-RPC interface. */
+async function pypiPackages(user, http) {
+  const r = await http.text('https://pypi.org/pypi', {
+    method: 'POST',
+    headers: { 'content-type': 'text/xml' },
+    body: `<?xml version="1.0"?><methodCall><methodName>user_packages</methodName><params><param><value><string>${user}</string></value></param></params></methodCall>`,
+  });
+  if (!/<methodResponse>/.test(r?.text || '') || /<fault>/.test(r.text)) throw new Error('PyPI did not answer');
+  return unique([...r.text.matchAll(/<string>(?:Owner|Maintainer)<\/string><\/value>\s*<value><string>([^<]+)<\/string>/g)].map((m) => m[1]));
 }

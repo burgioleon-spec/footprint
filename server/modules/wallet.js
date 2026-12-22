@@ -380,7 +380,7 @@ export default [
     test: { positive: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' }, // token program
     async run({ query, http }) {
       if (walletChain(query)?.chain !== 'sol') return null;
-      const rpc = (method, params) => http.json('https://api.mainnet-beta.solana.com', { method: 'POST', body: { jsonrpc: '2.0', id: 1, method, params } });
+      const rpc = (method, params) => http.search('https://api.mainnet-beta.solana.com', { method: 'POST', body: { jsonrpc: '2.0', id: 1, method, params } });
       const [bal, sigs] = await Promise.all([rpc('getBalance', [query]), rpc('getSignaturesForAddress', [query, { limit: 100 }]).catch(() => null)]);
       if (bal?.error) {
         if (bal.error.code === -32602) return null; // not a Solana address after all
@@ -434,15 +434,14 @@ export default [
 let sanctionsCache = { at: 0, map: new Map() };
 async function sanctionsLists(http) {
   if (sanctionsCache.map.size && Date.now() - sanctionsCache.at < 12 * 3600e3) return sanctionsCache.map;
-  const assets = ['XBT', 'ETH', 'LTC', 'USDT', 'USDC', 'TRX', 'BSC', 'ARB', 'XMR', 'DOGE', 'SOL'];
+  const assets = ['ARB', 'BCH', 'BSC', 'BSV', 'BTG', 'DASH', 'ETC', 'ETH', 'LTC', 'SOL', 'TRX', 'USDC', 'USDT', 'XBT', 'XMR', 'XRP', 'XVG', 'ZEC'];
   const map = new Map();
   await Promise.all(
     assets.map(async (a) => {
       const r = await http.text(`https://raw.githubusercontent.com/0xB10C/ofac-sanctioned-digital-currency-addresses/lists/sanctioned_addresses_${a}.txt`, { timeout: 15000 }); // a list that fails to load must stop the check
-      for (const line of (r?.text || '').split(/\r?\n/)) {
-        const v = line.trim();
-        if (v) map.set(v.toLowerCase(), a);
-      }
+      const listed = (r?.text || '').split(/\s+/).filter((v) => /^[a-z0-9]{20,}$/i.test(v));
+      if (!listed.length) throw new Error(`The sanctions list for ${a} could not be read`);
+      for (const v of listed) map.set(v.toLowerCase(), a);
     }),
   );
   if (map.size) sanctionsCache = { at: Date.now(), map };

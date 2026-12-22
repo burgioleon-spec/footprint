@@ -1,13 +1,10 @@
 // Profile checks for sites without a public API: load the public profile page once and see
 // whether the site says it exists. Less certain than an API answer, so these modules are
 // marked reliable: false and the UI labels them "page check".
-import { HttpError, describeStatus } from '../http.js';
-import { enc, metaContent, htmlTitle, NEG_USERNAME } from './util.js';
+import { HttpError, assertAnswer, describeStatus } from '../http.js';
+import { enc, metaContent, htmlTitle, unreadable, NEG_USERNAME } from './util.js';
 
 export const ALL_TEXT = /^([\s\S]+)$/; // for "about", where the whole description is the person's
-
-// Pages that ask the visitor to prove they are human. Footprint does not try to get past them.
-const CHALLENGE = /just a moment\.\.\.|client challenge|making sure you(?:&#39;|')re not a bot|attention required! \| cloudflare|verify you are (?:a )?human/i;
 
 /**
  * nameFrom: finds the person's name in the page title.
@@ -36,9 +33,11 @@ export function site({ id, name, category, url, pattern, notFoundText, nameFrom,
       }
       if (r.status === 404 || r.status === 410) return null;
       if (r.status !== 200) throw new HttpError(r.status, describeStatus(r.status));
+      assertAnswer(r);
       const html = r.text;
+      // A real profile page mentions the name somewhere. A maintenance or sign-in page does not.
+      if (!html.toLowerCase().includes(u.toLowerCase())) throw unreadable();
       const heading = metaContent(html, 'og:title') || htmlTitle(html) || '';
-      if (CHALLENGE.test(htmlTitle(html) || '')) throw new Error('The site asked for a human check, so the profile could not be verified');
       if (notFoundText && notFoundText.test(html)) return null;
       const found = nameFrom ? heading.match(nameFrom)?.[1]?.trim() : undefined;
       const text = metaContent(html, 'og:description') || metaContent(html, 'description') || '';

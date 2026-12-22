@@ -2,7 +2,7 @@
 // (Gravatar, PGP keyservers, public profile APIs, breach-notification services).
 import * as dns from '../dns.js';
 import { createHash } from 'node:crypto';
-import { enc, iso, md5, unique, NEG_USERNAME, linksToPivots } from './util.js';
+import { enc, iso, md5, unique, NEG_USERNAME, linksToPivots, unreadable } from './util.js';
 
 const FREE_PROVIDERS = new Set(
   (
@@ -229,7 +229,7 @@ export default [
     async run({ query, type, http }) {
       if (type === 'username' && !/^[\w.-]{2,40}$/.test(query)) return null;
       const param = type === 'email' ? `email=${enc(query)}` : `username=${enc(query)}`;
-      const r = await http.json(`https://www.duolingo.com/2017-06-30/users?${param}`, { browser: true, notFound: [404, 400] });
+      const r = await http.json(`https://www.duolingo.com/2017-06-30/users?${param}`, { browser: true, notFound: [400] });
       const d = r?.users?.[0];
       if (!d) return null;
       const pic = d.picture ? `${d.picture.startsWith('//') ? 'https:' : ''}${d.picture}/xlarge` : undefined;
@@ -267,7 +267,7 @@ export default [
     test: { positive: 'octocat@github.com', negative: 'no-such-mailbox-qzxv8k2m9wplt@example.com' },
     async run({ query, http, env }) {
       const headers = githubHeaders(env);
-      const r = await http.json(`https://api.github.com/search/users?q=${enc(`${query} in:email`)}&per_page=5`, { headers, notFound: [404, 422] });
+      const r = await http.json(`https://api.github.com/search/users?q=${enc(`${query} in:email`)}&per_page=5`, { headers, notFound: [422] });
       const logins = (r?.items || []).map((i) => i.login);
       const commitAuthors = new Map();
       if (env.GITHUB_TOKEN) {
@@ -333,7 +333,8 @@ export default [
     test: { positive: 'torbrowser@torproject.org' },
     async run({ query, http }) {
       const r = await http.text(`https://keyserver.ubuntu.com/pks/lookup?search=${enc(query)}&op=index&options=mr&exact=on`, { notFound: [404] });
-      if (!r || !/^pub:/m.test(r.text)) return null;
+      if (!r) return null;
+      if (!/^pub:/m.test(r.text)) throw unreadable();
       const keys = [];
       let cur = null;
       for (const line of r.text.split(/\r?\n/)) {
@@ -373,7 +374,8 @@ export default [
     test: { positive: 'torbrowser@torproject.org' },
     async run({ query, http }) {
       const r = await http.text(`https://keys.openpgp.org/vks/v1/by-email/${enc(query)}`, { notFound: [404] });
-      if (!r || !/BEGIN PGP PUBLIC KEY BLOCK/.test(r.text)) return null;
+      if (!r) return null;
+      if (!/BEGIN PGP PUBLIC KEY BLOCK/.test(r.text)) throw unreadable();
       const k = parseArmoredKey(r.text);
       const uids = k.uids.map(parseUid);
       const main = uids.find((u) => u.email === query) || uids[0] || {};

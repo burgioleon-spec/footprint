@@ -83,8 +83,9 @@ const sdnPeople = keep(DAY / 2, async (http) => {
 
 // ---- Ransomwhere: open dataset of ransomware payment addresses
 const ransomwhere = keep(DAY / 2, async (http) => {
-  const d = await http.json('https://api.ransomwhe.re/export', { timeout: 25000, maxBytes: 40_000_000 });
-  return new Map((d?.result || []).map((x) => [x.address.toLowerCase(), { ...x, transactions: x.transactions?.length || 0 }]));
+  const d = await http.search('https://api.ransomwhe.re/export', { timeout: 25000, maxBytes: 40_000_000 });
+  if (!d.result?.length) throw new Error('The list of ransom payments is empty');
+  return new Map(d.result.map((x) => [x.address.toLowerCase(), { ...x, transactions: x.transactions?.length || 0 }]));
 });
 
 const manual = (id, types, title, subtitle, build) => ({
@@ -108,7 +109,7 @@ export default [
     types: ['email'],
     test: { negative: 'no-such-mailbox-qzxv8k2m9wplt@example.com' },
     async run({ query, http }) {
-      const r = await http.json(`https://pub.orcid.org/v3.0/expanded-search/?q=${enc(`email:"${query.replace(/["\\]/g, '')}"`)}&rows=5`);
+      const r = await http.search(`https://pub.orcid.org/v3.0/expanded-search/?q=${enc(`email:"${query.replace(/["\\]/g, '')}"`)}&rows=5`);
       const rows = (r?.['expanded-result'] || []).filter((x) => (x.email || []).some((e) => e.toLowerCase() === query));
       return rows.map((x) => ({
         id: x['orcid-id'],
@@ -130,7 +131,7 @@ export default [
     types: ['email'],
     test: { positive: 'ts-npm-types@microsoft.com', negative: 'no-such-mailbox-qzxv8k2m9wplt@example.com' },
     async run({ query, http }) {
-      const r = await http.json(`https://registry.npmjs.org/-/v1/search?text=${enc(query)}&size=25`);
+      const r = await http.search(`https://registry.npmjs.org/-/v1/search?text=${enc(query)}&size=25`);
       const people = new Map();
       for (const { package: p } of r?.objects || []) {
         for (const m of [p.publisher, ...(p.maintainers || [])]) {
@@ -186,6 +187,7 @@ export default [
       const code = p.countryCallingCode;
       const none = () => new Map();
       const [area, carrier, zones] = await Promise.all([prefixTable(http, `geocoding/en/${code}.txt`).catch(none), prefixTable(http, `carrier/en/${code}.txt`).catch(none), prefixTable(http, 'timezones/map_data.txt')]);
+      if (!zones.size) throw new Error('The list of number ranges could not be read');
       const place = longestPrefix(area, digits);
       const net1 = longestPrefix(carrier, digits);
       const tz = (longestPrefix(zones, digits) || '').split('&').filter(Boolean);
@@ -212,7 +214,7 @@ export default [
       if (!m) return null;
       const n = `${m[1]}-${m[2]}-${m[3]}`;
       const where = enc(`caller_id_number='${n}' OR advertiser_business_phone_number='${n}'`);
-      const rows = await http.json(`https://opendata.fcc.gov/resource/3xyp-aqkj.json?$where=${where}&$order=ticket_created%20DESC&$limit=200&$select=ticket_created,issue_type,issue,type_of_call_or_messge,caller_id_number,state`, { timeout: 26000 });
+      const rows = await http.search(`https://opendata.fcc.gov/resource/3xyp-aqkj.json?$where=${where}&$order=ticket_created%20DESC&$limit=200&$select=ticket_created,issue_type,issue,type_of_call_or_messge,caller_id_number,state`, { timeout: 26000 });
       if (!Array.isArray(rows) || !rows.length) return null;
       const dates = rows.map((r) => iso(r.ticket_created)).filter(Boolean);
       const count = (key) => Object.entries(rows.reduce((o, r) => (r[key] ? { ...o, [r[key]]: (o[r[key]] || 0) + 1 } : o), {})).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, c]) => `${k} (${c})`).join(', ') || undefined;
@@ -234,7 +236,7 @@ export default [
     types: ['name'],
     test: { positive: 'Ada Lovelace' },
     async run({ query, http, options }) {
-      const d = await http.json(`https://openlibrary.org/search/authors.json?q=${enc(query)}&limit=20`);
+      const d = await http.search(`https://openlibrary.org/search/authors.json?q=${enc(query)}&limit=20`);
       const rows = (d?.docs || []).filter((a) => nameMatches(query, a.name, options.exactName)).slice(0, 5);
       return rows.map((a) => ({
         id: a.key,
@@ -256,7 +258,7 @@ export default [
       const first = meta?.first || query.split(' ')[0];
       const last = meta?.last || query.split(' ').pop();
       if (!first || !last || first === last) return null;
-      const d = await http.json(`https://npiregistry.cms.hhs.gov/api/?version=2.1&enumeration_type=NPI-1&first_name=${enc(first)}&last_name=${enc(last)}&limit=100`);
+      const d = await http.search(`https://npiregistry.cms.hhs.gov/api/?version=2.1&enumeration_type=NPI-1&first_name=${enc(first)}&last_name=${enc(last)}&limit=100`);
       const same = (a, b) => String(a || '').toLowerCase() === b.toLowerCase();
       const rows = (d?.results || []).filter((r) => same(r.basic?.first_name, first) && same(r.basic?.last_name, last));
       return rows.slice(0, 6).map((r) => {
@@ -323,7 +325,7 @@ export default [
     timeout: 25000,
     test: { positive: 'mozilla.org' },
     async run({ query, http }) {
-      const d = await http.json(`https://observatory-api.mdn.mozilla.net/api/v2/scan?host=${enc(query)}`, { method: 'POST', timeout: 24000, notFound: [400, 404, 422] });
+      const d = await http.json(`https://observatory-api.mdn.mozilla.net/api/v2/scan?host=${enc(query)}`, { method: 'POST', timeout: 24000, notFound: [400, 422] });
       if (!d || !d.grade) return null;
       return { profile_url: d.details_url, extra: { Grade: d.grade, Score: `${d.score} / 100`, 'Tests passed': `${d.tests_passed} of ${d.tests_quantity}`, Scanned: iso(d.scanned_at) }, tags: [`Grade ${d.grade}`], raw: d };
     },
@@ -375,7 +377,7 @@ export default [
     test: { positive: '8.8.8.8' },
     async run({ query, http }) {
       if (isPrivateIp(query)) return null;
-      const call = (name) => http.json(`https://stat.ripe.net/data/${name}/data.json?resource=${enc(query)}&sourceapp=footprint`, { timeout: 23000, cacheTtl: 3600e3 }).then((r) => r?.data);
+      const call = (name) => http.search(`https://stat.ripe.net/data/${name}/data.json?resource=${enc(query)}&sourceapp=footprint`, { timeout: 23000, cacheTtl: 3600e3 }).then((r) => r?.data);
       const [p, abuse] = await Promise.all([call('prefix-overview'), call('abuse-contact-finder').catch(() => null)]);
       if (!p?.announced) return null;
       const asns = p.asns || [];

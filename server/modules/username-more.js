@@ -1,6 +1,6 @@
 // More username lookups: documented public APIs, official oEmbed endpoints and public JSON
 // profiles, followed by page checks for sites that only publish HTML.
-import { country, enc, iso, stripHtml, NEG_USERNAME, linksToPivots, socialPivot, unique, num } from './util.js';
+import { country, enc, iso, stripHtml, NEG_USERNAME, linksToPivots, socialPivot, unique, num, unreadable } from './util.js';
 import { ALL_TEXT, site } from './site.js';
 
 const place = (...parts) => parts.filter(Boolean).join(', ') || undefined;
@@ -190,8 +190,9 @@ export default [
       if (!/^[a-z0-9][a-z0-9-]{0,31}$/i.test(query)) return null;
       const name = query.toLowerCase();
       const r = await http.text(`https://${name}.tumblr.com/api/read/json?num=1`);
-      const m = r?.text.match(/^var tumblr_api_read = ([\s\S]*?);\s*$/);
-      if (!m) return null;
+      if (!r) return null;
+      const m = r.text.match(/^var tumblr_api_read = ([\s\S]*?);\s*$/);
+      if (!m) throw unreadable();
       const d = JSON.parse(m[1]);
       const b = d.tumblelog || {};
       const last = iso(d.posts?.[0]?.['unix-timestamp']);
@@ -339,7 +340,7 @@ export default [
     reliable: false, // display names are not unique
     test: { positive: 'Jon Skeet', negative: neg },
     async run({ query, http }) {
-      const d = await http.json(`https://api.stackexchange.com/2.3/users?order=desc&sort=reputation&inname=${enc(query)}&site=stackoverflow&pagesize=20`, { cacheTtl: 3600e3 });
+      const d = await http.search(`https://api.stackexchange.com/2.3/users?order=desc&sort=reputation&inname=${enc(query)}&site=stackoverflow&pagesize=20`, { cacheTtl: 3600e3 });
       const rows = (d?.items || []).filter((u) => u.display_name?.toLowerCase() === query.toLowerCase()).slice(0, 5);
       if (!rows.length) return null;
       return rows.map((u) => ({
@@ -505,7 +506,7 @@ export default [
     test: { positive: 'symfony', negative: neg },
     async run({ query, http }) {
       if (!/^[a-z0-9]([_.-]?[a-z0-9]+)*$/i.test(query)) return null;
-      const d = await http.json(`https://packagist.org/packages/list.json?vendor=${enc(query.toLowerCase())}`);
+      const d = await http.search(`https://packagist.org/packages/list.json?vendor=${enc(query.toLowerCase())}`);
       const names = d?.packageNames || [];
       if (!names.length) return null;
       return { username: query.toLowerCase(), profile_url: `https://packagist.org/packages/${enc(query.toLowerCase())}/`, extra: { Packages: names.length, 'Package names': names.slice(0, 12).join(', ') }, raw: { packages: names.slice(0, 100) } };
@@ -518,7 +519,7 @@ export default [
     test: { positive: 'newtonsoft', negative: neg },
     async run({ query, http }) {
       if (!/^[\w.-]{2,60}$/.test(query)) return null;
-      const d = await http.json(`https://azuresearch-usnc.nuget.org/query?q=${enc(`owner:${query}`)}&take=20`);
+      const d = await http.search(`https://azuresearch-usnc.nuget.org/query?q=${enc(`owner:${query}`)}&take=20`);
       const mine = (d?.data || []).filter((p) => (p.owners || []).some((o) => o.toLowerCase() === query.toLowerCase()));
       if (!mine.length) return null;
       return { username: query, profile_url: `https://www.nuget.org/profiles/${query}`, extra: { Packages: d.totalHits, 'Package names': mine.slice(0, 12).map((p) => p.id).join(', ') }, raw: mine.slice(0, 20).map((p) => ({ id: p.id, version: p.version, authors: p.authors })) };
@@ -556,7 +557,7 @@ export default [
     async run({ query, type, http }) {
       let d;
       if (type === 'email') {
-        const r = await http.json(`https://fastapi.metacpan.org/v1/author/_search?q=${enc(`email:"${query.replace(/["\\]/g, '')}"`)}&size=3`, { notFound: [400, 404] });
+        const r = await http.json(`https://fastapi.metacpan.org/v1/author/_search?q=${enc(`email:"${query.replace(/["\\]/g, '')}"`)}&size=3`, { notFound: [400] });
         d = (r?.hits?.hits || []).map((h) => h._source).find((a) => (a?.email || []).some((e) => e.toLowerCase() === query.toLowerCase()));
       } else {
         if (!/^[A-Z][A-Z0-9-]{1,8}$/i.test(query)) return null;
@@ -587,7 +588,7 @@ export default [
     test: { positive: 'yan12125', negative: neg },
     async run({ query, http }) {
       if (!/^[\w.-]{3,40}$/.test(query)) return null;
-      const d = await http.json(`https://aur.archlinux.org/rpc/v5/search/${enc(query)}?by=maintainer`);
+      const d = await http.search(`https://aur.archlinux.org/rpc/v5/search/${enc(query)}?by=maintainer`);
       const rows = d?.results || [];
       if (!rows.length) return null;
       const first = Math.min(...rows.map((r) => r.FirstSubmitted).filter(Boolean));
@@ -1005,7 +1006,7 @@ export default [
     test: { positive: 'vikhyat', negative: neg },
     async run({ query, http }) {
       if (!/^[\w-]{3,40}$/.test(query)) return null;
-      const row = (await http.json(`https://kitsu.app/api/edge/users?filter[slug]=${enc(query.toLowerCase())}`, { headers: { accept: 'application/vnd.api+json' } }))?.data?.[0];
+      const row = (await http.search(`https://kitsu.app/api/edge/users?filter[slug]=${enc(query.toLowerCase())}`, { headers: { accept: 'application/vnd.api+json' } }))?.data?.[0];
       const a = row?.attributes;
       if (!a) return null;
       return {
@@ -1062,7 +1063,7 @@ export default [
     test: { positive: 'kueda', negative: neg },
     async run({ query, http }) {
       if (!/^[\w-]{3,40}$/.test(query)) return null;
-      const d = await http.json(`https://api.inaturalist.org/v1/users/autocomplete?q=${enc(query)}&per_page=30`);
+      const d = await http.search(`https://api.inaturalist.org/v1/users/autocomplete?q=${enc(query)}&per_page=30`);
       const u = (d?.results || []).find((x) => x.login?.toLowerCase() === query.toLowerCase());
       if (!u) return null;
       return {

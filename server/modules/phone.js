@@ -19,8 +19,8 @@ const TYPE_NAMES = {
 
 // Open country data (github.com/mledoze/countries, ODbL): one file for every country.
 export async function countryInfo(http, code) {
-  const all = await http.json('https://raw.githubusercontent.com/mledoze/countries/master/countries.json', { cacheTtl: 24 * 3600e3, maxBytes: 8_000_000 });
-  return (all || []).find((c) => c.cca2 === code) || null;
+  const all = await http.search('https://raw.githubusercontent.com/mledoze/countries/master/countries.json', { cacheTtl: 24 * 3600e3, maxBytes: 8_000_000 });
+  return all.find((c) => c.cca2 === code) || null;
 }
 
 export default [
@@ -117,7 +117,7 @@ export default [
     requires: ['NUMVERIFY_API_KEY'],
     test: { positive: '+14158586273' },
     async run({ query, http, env }) {
-      const r = await http.json(`https://apilayer.net/api/validate?access_key=${enc(env.NUMVERIFY_API_KEY)}&number=${enc(query.replace('+', ''))}`);
+      const r = await http.search(`https://apilayer.net/api/validate?access_key=${enc(env.NUMVERIFY_API_KEY)}&number=${enc(query.replace('+', ''))}`);
       if (!r) return null;
       if (r.error) throw new Error(r.error.info || 'Numverify error');
       return {

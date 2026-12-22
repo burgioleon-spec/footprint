@@ -5,7 +5,7 @@ const OPTIONS = { notFound: [404, 400], headers: { accept: 'application/rdap+jso
 
 /** Ending of a domain -> address of its registry, as listed by IANA. */
 const registries = keep(24 * 3600e3, async (http) => {
-  const d = await http.search('https://data.iana.org/rdap/dns.json');
+  const d = await http.search('https://data.iana.org/rdap/dns.json', { shared: true });
   return new Map(d.services.flatMap(([endings, addresses]) => endings.map((e) => [e, addresses.find((a) => a.startsWith('https:'))])));
 });
 

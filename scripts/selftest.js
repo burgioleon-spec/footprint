@@ -72,4 +72,5 @@ rows.sort((a, b) => a.verdict.localeCompare(b.verdict) || a.id.localeCompare(b.i
 for (const r of rows) console.log(`${r.verdict}  ${r.id.padEnd(20)} ${r.note}`);
 const failed = rows.filter((r) => r.verdict === 'FAIL').length;
 console.log(`\n${rows.filter((r) => r.verdict === 'PASS').length} passed, ${failed} failed, ${rows.filter((r) => r.verdict === 'SKIP').length} skipped`);
-process.exit(failed ? 1 : 0);
+process.exitCode = failed ? 1 : 0;
+setTimeout(() => process.exit(), 300).unref(); // lookups that still hang; leaving at once can crash Node on Windows

@@ -4,10 +4,12 @@
 import { nameMatches } from '../modules/name.js';
 import { country, enc, iso, keep } from '../modules/util.js';
 
-/** These answer a page exactly as they answer a server. */
+/**
+ * These answer a page exactly as they answer a server. Test new ones from the published address:
+ * some sources (Duolingo and Farcaster's main interface) allow localhost but no other website.
+ */
 const SAME = new Set(`
-  anilist archiveorg bitbucket bluesky chesscom codeberg codeforces codewars crates dailymotion devto drupal duolingo exercism
-  farcaster gitea gitee github gitlab hackernews hexpm huggingface inaturalist keybase kick kitsu lemmy lichess listenbrainz
+  anilist archiveorg bitbucket bluesky chesscom codeberg codeforces codewars crates dailymotion devto drupal exercism gitea gitee github gitlab hackernews hexpm huggingface inaturalist keybase kick kitsu lemmy lichess listenbrainz
   mastodon matrix mixcloud modrinth monkeytype npm nuget opencollective openstreetmap packagist pinterest qiita showdown speedrun
   stackoverflow trello twitter vimeo wordpresscom
   breach-catalogue email-check github-email gravatar npm-email orcid-email pgp-openpgp xposedornot
@@ -43,7 +45,7 @@ async function player(game, query, http) {
 const csvRows = (text) => text.split(/\r?\n/).map((line) => line.slice(1, -1).split('","').map((cell) => cell.replace(/""/g, '"')));
 
 const sanctions = keep(12 * 3600e3, async (http) => {
-  const r = await http.text('https://data.opensanctions.org/datasets/latest/us_ofac_sdn/targets.simple.csv', { timeout: 25000, maxBytes: 30_000_000 });
+  const r = await http.text('https://data.opensanctions.org/datasets/latest/us_ofac_sdn/targets.simple.csv', { timeout: 25000, maxBytes: 30_000_000, shared: true });
   const [head, ...rows] = csvRows(r?.text || '');
   const at = Object.fromEntries((head || []).map((name, n) => [name, n]));
   const people = rows.filter((c) => c[at.schema] === 'Person').map((c) => ({ id: c[at.id], names: [c[at.name], ...c[at.aliases].split(';')].filter(Boolean), born: c[at.birth_date], countries: c[at.countries], sanctions: c[at.sanctions] }));
@@ -51,10 +53,29 @@ const sanctions = keep(12 * 3600e3, async (http) => {
   return people;
 });
 
-const ransomwareClaims = keep(24 * 3600e3, (http) => http.search('https://raw.githubusercontent.com/joshhighet/ransomwatch/main/posts.json', { timeout: 20000, maxBytes: 10_000_000 }));
+const ransomwareClaims = keep(24 * 3600e3, (http) => http.search('https://raw.githubusercontent.com/joshhighet/ransomwatch/main/posts.json', { timeout: 20000, maxBytes: 10_000_000, shared: true }));
 
 /** These need another way to ask. */
 const OTHER_WAY = {
+  farcaster: {
+    async run({ query, http }) {
+      const name = query.toLowerCase();
+      if (name.endsWith('.eth')) throw new Error('This website can only look up Farcaster names without an ending such as .eth');
+      if (!/^[a-z0-9][a-z0-9-]{0,15}$/.test(name)) return null;
+      // Every time the name was given to an account, oldest first. Account 0 means that it was given up.
+      const { transfers } = await http.search(`https://fnames.farcaster.xyz/transfers?name=${enc(name)}`);
+      const now = transfers.at(-1);
+      if (!now?.to) return null;
+      return {
+        id: now.to,
+        username: name,
+        profile_url: `https://farcaster.xyz/${name}`,
+        extra: { 'Name registered': iso(transfers[0].timestamp), 'Changed hands': transfers.length > 1 ? iso(now.timestamp) : undefined, 'Wallet that owns the name': now.owner, 'Data from': 'Farcaster name registry' },
+        pivots: [{ type: 'wallet', value: now.owner, label: 'Wallet that owns the Farcaster name' }],
+        raw: { transfers },
+      };
+    },
+  },
   minecraft: {
     async run({ query, http }) {
       if (!/^\w{3,16}$/.test(query)) return null;

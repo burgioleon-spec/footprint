@@ -127,6 +127,7 @@ async function once(url, opts) {
     redirect = 'follow',
     referrerPolicy,
     cacheTtl = 0,
+    shared = false, // a list that is the same for every search
     maxBytes = 6_000_000,
   } = opts;
 
@@ -149,6 +150,8 @@ async function once(url, opts) {
       method,
       redirect,
       referrerPolicy,
+      // Some sources let browsers keep an answer for years. Ask again, unless it is a long list.
+      ...(IN_PAGE && !shared ? { cache: 'no-store' } : {}),
       body: isJsonBody ? JSON.stringify(body) : body,
       headers: {
         // A web page cannot choose this name; the browser sends its own.

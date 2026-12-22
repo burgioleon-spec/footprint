@@ -405,7 +405,7 @@ export default [
       const r = await http.json(`https://api.xposedornot.com/v1/check-email/${enc(query)}`, { notFound: [404] });
       const names = (r?.breaches || []).flat().filter(Boolean);
       if (!names.length) return null;
-      const all = await http.json('https://api.xposedornot.com/v1/breaches', { cacheTtl: 6 * 3600e3 }).catch(() => null);
+      const all = await http.json('https://api.xposedornot.com/v1/breaches', { cacheTtl: 6 * 3600e3, shared: true }).catch(() => null);
       const byId = new Map((all?.exposedBreaches || []).map((b) => [b.breachID, b]));
       const details = names.map((n) => byId.get(n) || { breachID: n });
       return {

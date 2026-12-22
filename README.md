@@ -9,7 +9,7 @@ There are two versions:
 | | On the website | On your computer |
 | --- | --- | --- |
 | To install | Nothing | [Node.js](https://nodejs.org) 20.12 or newer |
-| Sources | 109 | 175, of which 12 need a key |
+| Sources | 108 | 175, of which 12 need a key |
 | Who can open it | Anyone with the address | Only you |
 | Where searches are stored | In your browser, on that device | In the `data` folder on your computer |
 | Searches while the page is closed | Stop | Go on |

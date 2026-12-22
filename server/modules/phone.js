@@ -20,7 +20,7 @@ const TYPE_NAMES = {
 
 // Open country data (github.com/mledoze/countries, ODbL): one file for every country.
 export async function countryInfo(http, code) {
-  const all = await http.search('https://raw.githubusercontent.com/mledoze/countries/master/countries.json', { cacheTtl: 24 * 3600e3, maxBytes: 8_000_000 });
+  const all = await http.search('https://raw.githubusercontent.com/mledoze/countries/master/countries.json', { cacheTtl: 24 * 3600e3, maxBytes: 8_000_000, shared: true });
   return all.find((c) => c.cca2 === code) || null;
 }
 

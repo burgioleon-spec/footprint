@@ -68,7 +68,7 @@ const sdnPeople = keep(DAY / 2, async (http) => {
 
 // ---- Ransomwhere: open dataset of ransomware payment addresses
 const ransomwhere = keep(DAY / 2, async (http) => {
-  const d = await http.search('https://api.ransomwhe.re/export', { timeout: 25000, maxBytes: 40_000_000 });
+  const d = await http.search('https://api.ransomwhe.re/export', { timeout: 25000, maxBytes: 40_000_000, shared: true });
   if (!d.result?.length) throw new Error('The list of ransom payments is empty');
   return new Map(d.result.map((x) => [x.address.toLowerCase(), { ...x, transactions: x.transactions?.length || 0 }]));
 });

@@ -66,3 +66,6 @@ export const resolveCname = (n) => query('resolveCname', n);
 export const resolveCaa = (n) => query('resolveCaa', n);
 export const resolveSoa = (n) => query('resolveSoa', n);
 export const reverse = (ip) => query('reverse', ip);
+
+/** Every address that this computer would connect to for a host name. */
+export const lookup = (host) => dns.promises.lookup(host, { all: true });

@@ -315,3 +315,19 @@ export function buildResult(mod, ctx, status, output, extra = {}) {
   });
   return base;
 }
+
+/** What the history shows about a finished search. */
+export function summaryOf(rec) {
+  return {
+    id: rec.id,
+    type: rec.type,
+    type_label: rec.type_label,
+    display: rec.display,
+    query: rec.query,
+    status: rec.status,
+    created_at: rec.created_at,
+    finished_at: rec.finished_at,
+    summary: rec.summary,
+    pictures: [...new Set(rec.results.flatMap((r) => (r.status === 'found' && r.kind === 'account' ? r.front_schemas.map((f) => f.image) : [])).filter(Boolean))].slice(0, 4),
+  };
+}

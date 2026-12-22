@@ -6,20 +6,16 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import express from 'express';
 import { fileURLToPath } from 'node:url';
-import { getCountries, getCountryCallingCode } from 'libphonenumber-js/max';
 
 // Load .env before anything reads process.env.
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const envFile = path.join(ROOT, '.env');
 if (fs.existsSync(envFile)) process.loadEnvFile(envFile);
 
-const { saveSearch, loadSearch, listSearches, deleteSearch, deleteAllSearches, getConfig, saveConfig, getBoard, saveBoard, imagePath, validId } = await import('./store.js');
-const { startSearch, sanitizeOptions, moduleState, summarize } = await import('./engine.js');
-const { MODULES, getModule } = await import('./modules/index.js');
-const { detectType, TYPES, TYPE_LABELS } = await import('./detect.js');
-const { geocode } = await import('./geo.js');
-const { clearCache } = await import('./http.js');
-const { sniff } = await import('./modules/image.js');
+const { ANSWERS, about, createSearch, pictureOf, running } = await import('./service.js');
+const { sanitizeOptions } = await import('./engine.js');
+const { MODULES } = await import('./modules/index.js');
+const { TYPES } = await import('./detect.js');
 const { resolverInfo } = await import('./dns.js');
 
 const HOST = process.env.HOST || '127.0.0.1';
@@ -31,9 +27,6 @@ if (!['127.0.0.1', 'localhost', '::1'].includes(HOST) && !ACCESS_KEY) {
   console.warn('\n  WARNING: Footprint is listening on a network address without ACCESS_KEY set.');
   console.warn('  Anyone who can reach this machine could run searches through it. Set ACCESS_KEY in .env.\n');
 }
-
-const live = new Map(); // id -> Search (running, or recently finished)
-const env = () => process.env;
 
 const app = express();
 app.disable('x-powered-by');
@@ -123,182 +116,25 @@ app.use(express.json({ limit: '36mb' })); // a 25 MB image is about 34 MB as bas
 
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
-// ---- metadata
-const COUNTRIES = Object.fromEntries(getCountries().map((c) => [c, getCountryCallingCode(c)]));
-app.get('/api/meta', wrap(async (req, res) => {
-  const config = await getConfig();
-  const counts = Object.fromEntries(TYPES.map((t) => [t, MODULES.filter((m) => m.types.includes(t) && moduleState(m, env(), config).runnable).length]));
-  res.json({ name: 'Footprint', version: VERSION, types: TYPES, type_labels: TYPE_LABELS, module_counts: counts, total_modules: MODULES.length, countries: COUNTRIES, access_key_required: Boolean(ACCESS_KEY), signed_in: true });
-}));
+// ---- what the pages ask for
+app.get('/api/meta', wrap(async (req, res) => res.json({ ...(await about()), version: VERSION, access_key_required: Boolean(ACCESS_KEY), signed_in: true })));
 
 app.get('/api/health', wrap(async (req, res) => {
   const dns = await resolverInfo().catch(() => null);
-  res.json({ ok: true, version: VERSION, node: process.version, uptime_s: Math.round(process.uptime()), dns: dns ? { source: dns.source, servers: dns.servers } : null, running: [...live.values()].filter((s) => s.status === 'running').length });
-}));
-
-app.get('/api/modules', wrap(async (req, res) => {
-  const config = await getConfig();
-  res.json(
-    MODULES.map((m) => {
-      const st = moduleState(m, env(), config);
-      return { id: m.id, name: m.name, category: m.category, types: m.types, kind: m.kind, reliable: m.reliable, requires: m.requires, missing: st.missing, enabled: st.enabled, runnable: st.runnable };
-    }),
-  );
-}));
-
-app.put('/api/modules/:id', wrap(async (req, res) => {
-  const mod = getModule(req.params.id);
-  if (!mod) return res.status(404).json({ error: 'No such module' });
-  const config = await getConfig();
-  const disabled = new Set(config.disabled);
-  if (req.body?.enabled === false) disabled.add(mod.id);
-  else disabled.delete(mod.id);
-  await saveConfig({ ...config, disabled: [...disabled] });
-  res.json({ id: mod.id, enabled: !disabled.has(mod.id) });
-}));
-
-app.post('/api/detect', (req, res) => {
-  res.json({ type: detectType(req.body?.query) });
-});
-
-// ---- searches
-function decodeImage(img) {
-  if (!img || !img.data) return null;
-  const m = String(img.data).match(/^data:([\w/+.-]+);base64,(.+)$/);
-  const buffer = Buffer.from(m ? m[2] : img.data, 'base64');
-  if (!buffer.length) throw new Error('The uploaded image is empty');
-  if (buffer.length > 25 * 1024 * 1024) throw new Error('Images must be smaller than 25 MB');
-  if (!sniff(buffer)) throw new Error('That file is not an image Footprint can read. Use JPEG, PNG, GIF, WebP, HEIC, AVIF, TIFF or BMP.');
-  return { buffer, name: String(img.name || 'upload').slice(0, 120), contentType: m?.[1] };
-}
-
-async function createSearch({ type, query, options, image }) {
-  const t = type || detectType(query);
-  if (!t || !TYPES.includes(t)) {
-    const err = new Error('Could not tell what kind of query this is. Pick a search type.');
-    err.status = 400;
-    throw err;
-  }
-  const config = await getConfig();
-  let search;
-  try {
-    search = startSearch({
-      type: t,
-      query,
-      options,
-      image: t === 'image' ? decodeImage(image) : null,
-      env: env(),
-      config,
-      onFinish: async (s) => {
-        if (s.options.save) {
-          try {
-            await saveSearch(s.toJSON(), s.imageBuffer);
-          } catch (err) {
-            console.error('Could not save search', s.id, err.message);
-          }
-        }
-        // Keep finished searches in memory briefly for late subscribers.
-        setTimeout(() => live.delete(s.id), s.options.save ? 10 * 60e3 : 60 * 60e3).unref();
-      },
-    });
-  } catch (err) {
-    err.status = 400;
-    throw err;
-  }
-  live.set(search.id, search);
-  return search;
-}
-
-app.post('/api/searches', wrap(async (req, res) => {
-  const s = await createSearch(req.body || {});
-  res.status(201).json({ id: s.id, type: s.type, display: s.display });
-}));
-
-app.get('/api/searches', wrap(async (req, res) => {
-  const saved = await listSearches();
-  const running = [...live.values()].filter((s) => s.status === 'running').map((s) => {
-    const j = s.toJSON();
-    return { id: j.id, type: j.type, type_label: j.type_label, display: j.display, query: j.query, status: j.status, created_at: j.created_at, summary: j.summary, pictures: [] };
-  });
-  const ids = new Set(running.map((r) => r.id));
-  res.json([...running, ...saved.filter((s) => !ids.has(s.id))]);
-}));
-
-app.get('/api/searches/:id', wrap(async (req, res) => {
-  const s = live.get(req.params.id);
-  if (s) return res.json(s.toJSON());
-  const rec = await loadSearch(req.params.id);
-  if (!rec) return res.status(404).json({ error: 'Search not found' });
-  res.json(rec);
-}));
-
-// New results since the page last asked, for any number of running searches at once.
-// ?c=<id>:<results already received>,<id>:<n>...
-app.get('/api/updates', wrap(async (req, res) => {
-  const out = {};
-  for (const part of String(req.query.c || '').split(',').slice(0, 60)) {
-    const [id, n] = part.split(':');
-    if (!validId(id)) continue;
-    const s = live.get(id);
-    const rec = s ? s.toJSON() : await loadSearch(id);
-    if (!rec) {
-      out[id] = { missing: true };
-      continue;
-    }
-    const { results, ...rest } = rec;
-    const from = Math.max(0, Number(n) || 0);
-    out[id] = { ...rest, from, results: results.slice(from) };
-  }
-  res.json(out);
-}));
-
-app.post('/api/searches/:id/cancel', (req, res) => {
-  const s = live.get(req.params.id);
-  if (!s) return res.status(404).json({ error: 'Search not running' });
-  s.cancel();
-  res.json({ ok: true });
-});
-
-app.delete('/api/searches/:id', wrap(async (req, res) => {
-  if (!validId(req.params.id)) return res.status(400).json({ error: 'Bad id' });
-  live.get(req.params.id)?.cancel();
-  live.delete(req.params.id);
-  await deleteSearch(req.params.id);
-  res.json({ ok: true });
-}));
-
-app.delete('/api/searches', wrap(async (req, res) => {
-  for (const s of live.values()) s.cancel();
-  live.clear();
-  await deleteAllSearches();
-  res.json({ ok: true });
+  res.json({ ok: true, version: VERSION, node: process.version, uptime_s: Math.round(process.uptime()), dns: dns ? { source: dns.source, servers: dns.servers } : null, running: running().length });
 }));
 
 app.get('/api/searches/:id/image', wrap(async (req, res) => {
-  const saved = live.get(req.params.id)?.imageBuffer ? null : await imagePath(req.params.id);
-  const buffer = live.get(req.params.id)?.imageBuffer || (saved && (await fs.promises.readFile(saved)));
-  if (!buffer) return res.status(404).end();
-  // Only real image types are named, so an uploaded HTML or SVG file can never run as a page.
-  res.set({ 'Content-Type': sniff(buffer) || 'application/octet-stream', 'Content-Security-Policy': "default-src 'none'; sandbox", 'Cache-Control': 'private, max-age=3600' });
-  res.send(buffer);
+  const picture = await pictureOf(req.params.id);
+  if (!picture) return res.status(404).end();
+  res.set({ 'Content-Type': picture.type, 'Content-Security-Policy': "default-src 'none'; sandbox", 'Cache-Control': 'private, max-age=3600' });
+  res.send(picture.buffer);
 }));
 
-// ---- board (link chart)
-app.get('/api/board', wrap(async (req, res) => res.json(await getBoard())));
-app.put('/api/board', wrap(async (req, res) => {
-  const { nodes, edges } = req.body || {};
-  if (!Array.isArray(nodes) || !Array.isArray(edges)) return res.status(400).json({ error: 'A board needs nodes and edges' });
-  if (nodes.length > 2000 || edges.length > 6000) return res.status(413).json({ error: 'That board is too large (2,000 items at most)' });
-  await saveBoard({ nodes, edges });
-  res.json({ ok: true });
-}));
-
-app.post('/api/geocode', wrap(async (req, res) => {
-  const qs = Array.isArray(req.body?.queries) ? req.body.queries.filter((q) => typeof q === 'string') : [];
-  res.json(await geocode(qs));
-}));
-
-app.post('/api/cache/clear', (req, res) => res.json({ cleared: clearCache() }));
+for (const [request, answer] of Object.entries(ANSWERS)) {
+  const [method, address] = request.split(' ');
+  app[method.toLowerCase()](`/api${address}`, wrap(async (req, res) => res.json(await answer(req.params, req.body, req.query))));
+}
 
 // ---- API compatible with the documented commercial "v2" layout
 // POST/GET /api/v2/request         -> JSON array of results once every module has finished
@@ -356,7 +192,7 @@ app.use('/vendor/fonts/bricolage', vendor('@fontsource-variable', 'bricolage-gro
 app.use('/vendor/fonts/plex-sans', vendor('@fontsource', 'ibm-plex-sans', 'files'));
 app.use('/vendor/fonts/plex-mono', vendor('@fontsource', 'ibm-plex-mono', 'files'));
 app.use(express.static(path.join(ROOT, 'public'), { setHeaders: (res) => res.set('Cache-Control', 'no-cache') }));
-app.get(/^\/[^.]*$/, (req, res) => res.sendFile(path.join(ROOT, 'public', 'index.html')));
+app.get(/^\/[^.]*$/, (req, res) => res.redirect('/')); // every page of Footprint is at "/", with its name after a "#"
 app.use((req, res) => res.status(404).type('text').send('Not found'));
 
 // ---- errors
@@ -366,8 +202,6 @@ app.use((err, req, res, next) => {
   if (status >= 500) console.error(err);
   res.status(status).json({ error: status === 413 ? 'That upload is too large (25 MB limit)' : err.message || 'Something went wrong' });
 });
-
-export { app, summarize };
 
 const shown = HOST === '0.0.0.0' || HOST === '::' ? 'localhost' : net.isIPv6(HOST) ? `[${HOST}]` : HOST;
 const address = `http://${shown}:${PORT}`;

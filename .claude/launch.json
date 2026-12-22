@@ -4,8 +4,19 @@
     {
       "name": "footprint",
       "runtimeExecutable": "node",
-      "runtimeArgs": ["server/index.js"],
+      "runtimeArgs": [
+        "server/index.js"
+      ],
       "port": 3000
+    },
+    {
+      "name": "footprint-page",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "scripts/build-pages.js",
+        "--open"
+      ],
+      "port": 3001
     }
   ]
 }

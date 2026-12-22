@@ -1,6 +1,6 @@
 // What can be done with a value wherever it is shown: search it, copy it, put it on the board.
 import { count, copy, dialog, h, menu, plural, toast } from './dom.js';
-import { SignedOut, TYPE_ICON, api, changeSettings, meta, settings, startSearch } from './store.js';
+import { SignedOut, TYPE_ICON, api, changeSettings, inPage, meta, settings, startSearch } from './store.js';
 
 /** How each kind of value is named in a sentence. */
 const WORD = { email: 'email', phone: 'phone number', username: 'username', name: 'name', image: 'picture', domain: 'domain', ip: 'IP address', wallet: 'wallet', darkweb: 'keyword', place: 'place', company: 'company', account: 'account', hint: 'hint', note: 'note' };
@@ -22,7 +22,7 @@ export const problem = (err) => err instanceof SignedOut || toast(err.message);
 /** Start one or more searches and open the first. Returns the ones that could not start. */
 export async function go(jobs) {
   // A new browser tab has to be opened during the click itself, or the browser blocks it.
-  const tab = settings.newTab && settings.lawful ? open('about:blank', '_blank') : null;
+  const tab = settings.newTab && settings.lawful && !inPage ? open('about:blank', '_blank') : null;
   if (!(await agreed())) return [];
   const made = [];
   const failed = [];

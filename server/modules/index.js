@@ -25,8 +25,9 @@ import wallet from './wallet.js';
 import image from './image.js';
 import darkweb from './darkweb.js';
 import more from './more.js';
+import { adapt } from '../platform.js';
 
-export const MODULES = [...username, ...usernameMore, ...email, ...phone, ...name, ...domain, ...ip, ...wallet, ...image, ...darkweb, ...more].map((m) => ({ kind: 'account', reliable: true, requires: [], ...m }));
+export const MODULES = [...username, ...usernameMore, ...email, ...phone, ...name, ...domain, ...ip, ...wallet, ...image, ...darkweb, ...more].map((m) => adapt({ kind: 'account', reliable: true, requires: [], ...m })).filter(Boolean);
 
 const ids = new Set();
 for (const m of MODULES) {

@@ -1,5 +1,6 @@
 // Full-name lookups: public directories of people with a public footprint
 // (open-source developers, researchers, public figures) plus optional screening sources.
+import { Buffer } from 'node:buffer';
 import { country, enc, iso, unique, socialPivot } from './util.js';
 
 const fold = (s) =>

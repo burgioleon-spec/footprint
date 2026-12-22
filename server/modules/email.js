@@ -1,5 +1,6 @@
 // Email lookups. Only public directories and lookup APIs designed for this
 // (Gravatar, PGP keyservers, public profile APIs, breach-notification services).
+import { Buffer } from 'node:buffer';
 import * as dns from '../dns.js';
 import { createHash } from 'node:crypto';
 import { enc, iso, md5, unique, NEG_USERNAME, linksToPivots, unreadable } from './util.js';

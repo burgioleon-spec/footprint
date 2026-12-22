@@ -1,4 +1,5 @@
 // Username lookups: public profile APIs and public profile pages.
+import { Buffer } from 'node:buffer';
 import { enc, iso, stripHtml, metaContent, decodeEntities, htmlTitle, nextData, parseCount, NEG_USERNAME, linksToPivots, socialPivot, unique, unreadable } from './util.js';
 import { ALL_TEXT, site } from './site.js';
 import { HttpError, describeStatus } from '../http.js';

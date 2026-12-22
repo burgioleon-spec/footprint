@@ -3,12 +3,10 @@
 // - a small in-memory cache for repeat lookups
 // - per-host pacing for sources with strict rate limits
 // - SSRF protection for URLs that come from the user (images, websites)
-import dns from 'node:dns/promises';
+import { Buffer } from 'node:buffer';
 import net from 'node:net';
-
-// When a source has several addresses, Node gives each only 250 ms to answer before it drops
-// that attempt. Sources on the other side of the world need longer than that.
-net.setDefaultAutoSelectFamilyAttemptTimeout(1500);
+import { lookup } from './dns.js';
+import { IN_PAGE } from './platform.js';
 
 export const UA_API = 'Footprint/1.0 (self-hosted OSINT tool)';
 export const UA_BROWSER =
@@ -71,17 +69,20 @@ async function pace(host) {
 // ---------------------------------------------------------------- core request
 async function readLimited(res, maxBytes) {
   if (!res.body) return Buffer.alloc(0);
+  const reader = res.body.getReader();
   const chunks = [];
-  let size = 0;
-  for await (const chunk of res.body) {
-    size += chunk.length;
-    if (size > maxBytes) {
-      chunks.push(chunk.subarray(0, Math.max(0, chunk.length - (size - maxBytes))));
+  let room = maxBytes;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value.subarray(0, room));
+    room -= value.length;
+    if (room <= 0) {
+      reader.cancel().catch(() => {});
       break;
     }
-    chunks.push(chunk);
   }
-  return Buffer.concat(chunks.map((c) => Buffer.from(c)));
+  return Buffer.concat(chunks);
 }
 
 /**
@@ -124,6 +125,7 @@ async function once(url, opts) {
     timeout = 15000,
     signal,
     redirect = 'follow',
+    referrerPolicy,
     cacheTtl = 0,
     maxBytes = 6_000_000,
   } = opts;
@@ -146,9 +148,11 @@ async function once(url, opts) {
     res = await fetch(url, {
       method,
       redirect,
+      referrerPolicy,
       body: isJsonBody ? JSON.stringify(body) : body,
       headers: {
-        'user-agent': browser ? UA_BROWSER : UA_API,
+        // A web page cannot choose this name; the browser sends its own.
+        ...(IN_PAGE ? {} : { 'user-agent': browser ? UA_BROWSER : UA_API }),
         'accept-language': 'en-US,en;q=0.9',
         ...(browser ? { accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' } : {}),
         ...(isJsonBody ? { 'content-type': 'application/json' } : {}),
@@ -159,6 +163,8 @@ async function once(url, opts) {
   } catch (err) {
     if (err?.name === 'TimeoutError') throw new Error(`Timed out after ${Math.round(timeout / 1000)}s`);
     if (err?.name === 'AbortError') throw new Error('Cancelled');
+    // Browsers do not tell a page why: the source is down, refuses pages, or has no such entry and says so in a way that pages may not read.
+    if (IN_PAGE) throw Object.assign(new Error('The source sent no answer that this page may read'), { hidden: true });
     const cause = err?.cause?.code || err?.cause?.message || err?.message;
     throw new Error(CONNECTION[cause] || `Could not connect to the source (${cause})`);
   }
@@ -281,7 +287,7 @@ export async function assertPublicUrl(raw) {
   if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
     throw new Error('Refusing to fetch a local address');
   }
-  const addrs = net.isIP(host) ? [{ address: host }] : await dns.lookup(host, { all: true }).catch(() => []);
+  const addrs = net.isIP(host) ? [{ address: host }] : await lookup(host).catch(() => []);
   if (!addrs.length) throw new Error(`Could not resolve ${host}`);
   for (const a of addrs) if (isPrivateIp(a.address)) throw new Error('Refusing to fetch a private or local network address');
   return u;
@@ -292,6 +298,8 @@ export async function fetchPublic(url, opts = {}) {
   let current = url;
   for (let hop = 0; hop < 6; hop++) {
     await assertPublicUrl(current);
+    // Browsers follow redirects themselves, and do not tell a page about them.
+    if (IN_PAGE) return Object.assign(await request(current, opts), { redirects: 0 });
     const r = await request(current, { ...opts, redirect: 'manual' });
     if (r.status >= 300 && r.status < 400 && r.headers.get('location')) {
       current = new URL(r.headers.get('location'), current).toString();

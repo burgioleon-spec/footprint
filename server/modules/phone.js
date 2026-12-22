@@ -1,4 +1,5 @@
 // Phone number lookups.
+import { Buffer } from 'node:buffer';
 import { parsePhoneNumberFromString } from 'libphonenumber-js/max';
 import { enc } from './util.js';
 

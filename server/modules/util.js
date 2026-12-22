@@ -6,6 +6,21 @@ export const enc = encodeURIComponent;
 // A username that should not exist anywhere; used by the self-test for negative checks.
 export const NEG_USERNAME = 'qzxv8k2m9wplt';
 
+/** Load something once and keep it for a while; concurrent callers share the same request. */
+export function keep(ttl, load) {
+  let at = 0;
+  let value = null;
+  return (http) => {
+    if (value && Date.now() - at < ttl) return value;
+    at = Date.now();
+    value = load(http).catch((err) => {
+      value = null;
+      throw err;
+    });
+    return value;
+  };
+}
+
 export const md5 = (s) => createHash('md5').update(s).digest('hex');
 export const sha256 = (s) => createHash('sha256').update(s).digest('hex');
 

@@ -1,6 +1,6 @@
 // Starts the interface: header, open searches, sign-in and page changes.
 import { button, dialog, h, icon, iconButton, logo, toast } from './dom.js';
-import { SignedOut, TYPE_ICON, Unreachable, api, applyLook, closeAllTabs, closeTab, loadMeta, meta, onChange, openTabs, record, settings, typeLabel, unsaved } from './store.js';
+import { SignedOut, TYPE_ICON, Unreachable, api, applyLook, closeAllTabs, closeTab, inPage, loadMeta, meta, onChange, openTabs, record, settings, typeLabel, unsaved } from './store.js';
 
 const PAGES = {
   '': () => import('./home.js'),
@@ -11,6 +11,7 @@ const PAGES = {
   settings: () => import('./settings.js'),
   api: () => import('./apihelp.js'),
 };
+if (inPage) delete PAGES.api; // other programs need a server to talk to
 const NAV = [['', 'Search', 'search'], ['board', 'Board', 'board'], ['history', 'History', 'clock'], ['sources', 'Sources', 'sources'], ['settings', 'Settings', 'sliders']];
 
 applyLook();
@@ -116,7 +117,7 @@ async function tryAgain() {
   open = null;
   if (!(await route())) return;
   // Two things only a full page load can settle: a file that the browser remembers as failed, and GitHub checking the sign-in.
-  const r = await fetch('/', { redirect: 'manual', cache: 'no-store' }).catch(() => null);
+  const r = await fetch(location.pathname, { redirect: 'manual', cache: 'no-store' }).catch(() => null);
   if (r?.ok || r?.type === 'opaqueredirect') location.reload();
   else toast('Still no answer');
 }

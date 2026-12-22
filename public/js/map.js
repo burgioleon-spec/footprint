@@ -6,8 +6,8 @@ import { api, settings } from './store.js';
 let leaflet;
 function loadLeaflet() {
   leaflet ||= Promise.all([
-    import('/vendor/leaflet/leaflet-src.esm.js'),
-    new Promise((ok, fail) => document.head.append(h('link', { rel: 'stylesheet', href: '/vendor/leaflet/leaflet.css', onload: ok, onerror: fail }))),
+    import('../vendor/leaflet/leaflet-src.esm.js'),
+    new Promise((ok, fail) => document.head.append(h('link', { rel: 'stylesheet', href: new URL('../vendor/leaflet/leaflet.css', import.meta.url), onload: ok, onerror: fail }))),
   ]).then(([L]) => L);
   return leaflet;
 }
@@ -22,7 +22,7 @@ export async function mapView(root, rec) {
   root.replaceChildren(h('div', { class: 'mapbox' }, canvas, h('div', { class: 'maplist' }, status, list)), h('p', { class: 'muted' }, 'Place names from profiles are sent to OpenStreetMap to find them. People can write any place on a profile, and an IP address only shows a rough area.'));
 
   const map = L.map(canvas, { worldCopyJump: true, minZoom: canvas.clientWidth > 600 ? 2 : 1, zoomAnimation: !settings.calm, fadeAnimation: !settings.calm, markerZoomAnimation: !settings.calm }).setView([25, 10], 2);
-  // OpenStreetMap needs to know which site asks for its tiles, so send the address of this server and nothing more.
+  // OpenStreetMap needs to know which site asks for its tiles, so send the name of this website and nothing more.
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, referrerPolicy: 'origin', attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors' }).addTo(map);
   map.attributionControl.setPrefix(false);
   const pins = L.featureGroup().addTo(map);

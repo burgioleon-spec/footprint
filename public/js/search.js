@@ -5,7 +5,7 @@ import { digest, eventsOf, placesOf, searchGraph } from './digest.js';
 import { STATUS, printReport, saveCsv, saveJson } from './export.js';
 import { resultsView } from './results.js';
 import { drawSummary } from './summary.js';
-import { TYPE_ICON, api, onChange, openSearch, removeSearch, settings } from './store.js';
+import { TYPE_ICON, api, onChange, openSearch, pictureAddress, removeSearch, settings } from './store.js';
 
 const VIEWS = {
   summary: ['Summary', (root, rec) => {
@@ -64,7 +64,8 @@ export default async function page({ main, params: [id, view, extra], title, cur
   const actions = h('div', { class: 'row actions' });
   const tabs = h('nav', { class: 'tabs', 'aria-label': 'Views of this search' });
   const root = h('div', { class: 'view' });
-  const shown = rec.type === 'image' && h('img', { class: 'subject', alt: 'The picture that was examined', src: rec.query || `/api/searches/${id}/image`, referrerpolicy: 'no-referrer', onerror: (e) => e.target.remove() });
+  const shown = rec.type === 'image' && h('img', { class: 'subject', alt: 'The picture that was examined', referrerpolicy: 'no-referrer', onerror: (e) => e.target.remove() });
+  if (shown) pictureAddress(rec).then((src) => (shown.src = src), () => shown.remove());
   main.replaceChildren(
     h('div', { class: 'head' }, shown, h('div', { class: 'grow' }, h('h1', { tabindex: -1 }, rec.display), h('p', { class: 'muted kind' }, icon(TYPE_ICON[rec.type], 17), `${rec.type_label} search, ${when(rec.created_at)}`)), actions),
     ruler.el, status, legend, spoken, tabs, root,

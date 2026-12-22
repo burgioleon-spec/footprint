@@ -67,9 +67,19 @@ export default [
     test: { positive: 'pinterest', negative: neg },
     async run({ query, http }) {
       if (!/^\w{3,30}$/.test(query)) return null;
-      const d = await http.json(`https://www.pinterest.com/oembed.json?url=${enc(`https://www.pinterest.com/${query}/`)}`, { notFound: [400, 404] });
-      if (!d || !d.author_url) return null;
-      return { username: query, name: d.author_name || d.title, profile_url: d.author_url, raw: { title: d.title, author_name: d.author_name, author_url: d.author_url } };
+      const u = (await http.json(`https://widgets.pinterest.com/v3/pidgets/users/${enc(query)}/pins/`))?.data?.user;
+      if (!u) return null;
+      return {
+        id: u.id,
+        username: query,
+        name: u.full_name,
+        bio: stripHtml(u.about),
+        picture_url: u.image_small_url?.replace('/60x60_RS/', '/280x280_RS/'),
+        profile_url: u.profile_url,
+        followers: u.follower_count,
+        extra: { Pins: u.pin_count },
+        raw: u,
+      };
     },
   }),
   user({

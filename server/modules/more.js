@@ -2,26 +2,11 @@
 import net from 'node:net';
 import { parsePhoneNumberFromString } from 'libphonenumber-js/max';
 import { isPrivateIp } from '../http.js';
-import { enc, iso, unique } from './util.js';
+import { enc, iso, keep, unique } from './util.js';
 import { nameMatches } from './name.js';
 import { resolveEvm } from './wallet.js';
 
 const DAY = 24 * 3600e3;
-
-/** Load something once and keep it for a while; concurrent callers share the same request. */
-function keep(ttl, load) {
-  let at = 0;
-  let value = null;
-  return (http) => {
-    if (value && Date.now() - at < ttl) return value;
-    at = Date.now();
-    value = load(http).catch((err) => {
-      value = null;
-      throw err;
-    });
-    return value;
-  };
-}
 
 // ---- Google's libphonenumber data files: area, carrier and time zone by number prefix
 const LPN = 'https://raw.githubusercontent.com/google/libphonenumber/master/resources';

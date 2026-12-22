@@ -2,33 +2,8 @@
 import net from 'node:net';
 import * as dns from '../dns.js';
 import { isPrivateIp } from '../http.js';
+import { cardField, findEntity, networkRegistration } from './rdap.js';
 import { domainsOf, enc, iso, unique } from './util.js';
-
-function vcard(entity, field) {
-  const f = (entity?.vcardArray?.[1] || []).find((x) => x[0] === field);
-  const v = f?.[3];
-  return Array.isArray(v) ? v.filter(Boolean).join(', ') : v || undefined;
-}
-
-function findEntity(entities, role, depth = 0) {
-  for (const e of entities || []) {
-    if ((e.roles || []).includes(role)) return e;
-    if (depth < 2) {
-      const n = findEntity(e.entities, role, depth + 1);
-      if (n) return n;
-    }
-  }
-  return undefined;
-}
-
-let torCache = { at: 0, set: null };
-async function torExits(http) {
-  if (torCache.set && Date.now() - torCache.at < 3600e3) return torCache.set;
-  const r = await http.text('https://check.torproject.org/torbulkexitlist', { timeout: 15000 });
-  const set = new Set((r?.text || '').split(/\r?\n/).map((l) => l.trim()).filter((l) => net.isIP(l)));
-  torCache = { at: Date.now(), set };
-  return set;
-}
 
 const DNSBLS = [
   ['zen.spamhaus.org', 'Spamhaus ZEN'],
@@ -91,14 +66,14 @@ export default [
     test: { positive: '8.8.8.8' },
     async run({ query, http }) {
       if (isPrivateIp(query)) return null;
-      const d = await http.json(`https://rdap.org/ip/${enc(query)}`, { notFound: [404, 400], headers: { accept: 'application/rdap+json, application/json' }, cacheTtl: 6 * 3600e3 });
+      const d = await networkRegistration(query, http);
       if (!d) return null;
       const registrant = findEntity(d.entities, 'registrant') || findEntity(d.entities, 'administrative');
       const abuse = findEntity(d.entities, 'abuse');
       const reg = (d.events || []).find((e) => e.eventAction === 'registration')?.eventDate;
       const changed = (d.events || []).find((e) => e.eventAction === 'last changed')?.eventDate;
       return {
-        name: vcard(registrant, 'fn'),
+        name: cardField(registrant, 'fn'),
         creation_date: iso(reg),
         profile_url: `https://client.rdap.org/?type=ip&object=${enc(query)}`,
         extra: {
@@ -107,15 +82,15 @@ export default [
           Range: d.startAddress && d.endAddress ? `${d.startAddress} - ${d.endAddress}` : undefined,
           CIDR: (d.cidr0_cidrs || []).map((c) => `${c.v4prefix || c.v6prefix}/${c.length}`).join(', ') || undefined,
           Country: d.country,
-          Owner: vcard(registrant, 'fn'),
-          'Abuse email': vcard(abuse, 'email'),
-          'Abuse phone': vcard(abuse, 'tel'),
+          Owner: cardField(registrant, 'fn'),
+          'Abuse email': cardField(abuse, 'email'),
+          'Abuse phone': cardField(abuse, 'tel'),
           Registered: iso(reg),
           Updated: iso(changed),
           Type: d.type,
         },
         events: [reg && { date: reg, title: 'Network block registered' }],
-        pivots: [vcard(abuse, 'email') && { type: 'email', value: vcard(abuse, 'email'), label: 'Abuse contact' }],
+        pivots: [cardField(abuse, 'email') && { type: 'email', value: cardField(abuse, 'email'), label: 'Abuse contact' }],
         raw: { handle: d.handle, name: d.name, startAddress: d.startAddress, endAddress: d.endAddress, country: d.country, events: d.events },
       };
     },
@@ -160,15 +135,32 @@ export default [
   },
   {
     id: 'tor-exit',
-    name: 'Tor exit node',
+    name: 'Tor network',
     category: 'Anonymity',
     kind: 'analysis',
     types: ['ip'],
     test: { negative: '8.8.8.8' },
     async run({ query, http }) {
-      const set = await torExits(http);
-      if (!set.has(query)) return null;
-      return { extra: { 'Tor exit node': true, Note: 'Traffic from this address comes from the Tor network, not from the person who sent it.' }, tags: ['Tor exit node'], raw: { tor: true } };
+      const wanted = net.isIPv6(query) ? `[${query}]` : query;
+      const d = await http.search(`https://onionoo.torproject.org/details?search=${enc(wanted)}&fields=nickname,or_addresses,exit_addresses,flags,first_seen,as_name`);
+      // The search also finds addresses that only start the same.
+      const leaves = (r) => r.exit_addresses?.includes(query);
+      const runs = (r) => r.or_addresses?.some((a) => a.replace(/:\d+$/, '') === wanted);
+      const here = (d.relays || []).filter((r) => leaves(r) || runs(r));
+      if (!here.length) return null;
+      const exit = here.some((r) => leaves(r) || r.flags?.includes('Exit'));
+      const since = here.map((r) => r.first_seen).filter(Boolean).sort()[0];
+      return {
+        extra: {
+          'Tor relay': exit ? 'Exit node' : 'Inside the network only',
+          Names: here.map((r) => r.nickname).join(', '),
+          'Relay since': since?.slice(0, 10),
+          Network: here[0].as_name,
+          Note: exit ? 'Traffic from this address comes from the Tor network, not from the person who sent it.' : 'This address runs a relay inside the Tor network. Traffic does not leave the network here.',
+        },
+        tags: [exit ? 'Tor exit node' : 'Tor relay'],
+        raw: here.slice(0, 10),
+      };
     },
   },
   {

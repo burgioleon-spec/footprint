@@ -3,7 +3,7 @@ import { button, count, day, h, icon, iconButton, plural } from './dom.js';
 import { LAWFUL, go, problem, word } from './actions.js';
 import { searchOptions } from './settings.js';
 import { sole } from './sole.js';
-import { TYPE_ICON, api, changeSettings, meta, settings, typeLabel } from './store.js';
+import { TYPE_ICON, api, changeSettings, inPage, meta, settings, typeLabel } from './store.js';
 
 const EXAMPLE = { '': innerWidth < 480 ? 'Email, phone, username…' : 'An email, phone number, username, website…', email: 'name@example.com', phone: '+44 20 7946 0000', username: 'octocat', name: 'Ada Lovelace', image: 'https://example.com/photo.jpg', domain: 'example.com', ip: '192.0.2.1', wallet: '0x…, bc1…, or name.eth', darkweb: 'A company, website or product name' };
 const MAX = 15;
@@ -148,7 +148,8 @@ export default async function page({ main, title, current, params: [presetType, 
     }
   }
 
-  form.append(picks, h('div', { class: 'box' }, box, submit), file, drop, hint, error, h('label', { class: 'check' }, lawful, h('span', {}, LAWFUL)), h('details', { class: 'options' }, h('summary', {}, 'Search options'), searchOptions()));
+  form.append(picks, h('div', { class: 'box' }, box, submit), file, drop, hint, error, h('label', { class: 'check' }, lawful, h('span', {}, LAWFUL)), h('details', { class: 'options' }, h('summary', {}, 'Search options'), searchOptions()),
+    inPage && h('p', { class: 'muted' }, 'Searches run in your browser and are saved only there. The sources see your IP address, as with any website you visit.'));
   main.replaceChildren(h('div', { class: 'home' },
     h('div', { class: 'lead-in' },
       h('h1', {}, 'Trace a digital footprint'),

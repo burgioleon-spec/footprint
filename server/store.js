@@ -2,6 +2,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { summaryOf } from './spec.js';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // DATA_DIR can point somewhere else, for example an encrypted drive. It is read from .env before this file loads.
@@ -11,6 +12,7 @@ const UPLOADS = path.join(DATA, 'uploads');
 const INDEX = path.join(DATA, 'index.json');
 const CONFIG = path.join(DATA, 'config.json');
 const BOARD = path.join(DATA, 'board.json');
+const PLACES = path.join(DATA, 'geocache.json');
 
 export const validId = (id) => typeof id === 'string' && /^[a-z0-9]{8,32}$/.test(id);
 
@@ -46,21 +48,6 @@ function withIndex(fn) {
   return next;
 }
 
-export function summaryOf(rec) {
-  return {
-    id: rec.id,
-    type: rec.type,
-    type_label: rec.type_label,
-    display: rec.display,
-    query: rec.query,
-    status: rec.status,
-    created_at: rec.created_at,
-    finished_at: rec.finished_at,
-    summary: rec.summary,
-    pictures: [...new Set(rec.results.flatMap((r) => (r.status === 'found' && r.kind === 'account' ? r.front_schemas.map((f) => f.image) : [])).filter(Boolean))].slice(0, 4),
-  };
-}
-
 export async function saveSearch(rec, imageBuffer) {
   await ensureDirs();
   if (!validId(rec.id)) throw new Error('Bad id');
@@ -81,15 +68,10 @@ export async function listSearches() {
   return readJson(INDEX, []);
 }
 
-export async function imagePath(id) {
+/** The picture that was uploaded for a search, or null. */
+export async function loadPicture(id) {
   if (!validId(id)) return null;
-  const p = path.join(UPLOADS, `${id}.bin`);
-  try {
-    await fs.access(p);
-    return p;
-  } catch {
-    return null;
-  }
+  return fs.readFile(path.join(UPLOADS, `${id}.bin`)).catch(() => null);
 }
 
 export async function deleteSearch(id) {
@@ -121,4 +103,12 @@ export async function getConfig() {
 export async function saveConfig(cfg) {
   await fs.mkdir(DATA, { recursive: true });
   await writeAtomic(CONFIG, JSON.stringify(cfg, null, 2));
+}
+
+/** Where places are: name -> coordinates, as far as they have been looked up. */
+export const loadPlaces = () => readJson(PLACES, {});
+
+export async function savePlaces(places) {
+  await fs.mkdir(DATA, { recursive: true });
+  await writeAtomic(PLACES, JSON.stringify(places));
 }

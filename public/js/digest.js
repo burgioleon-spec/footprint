@@ -58,7 +58,7 @@ const FACTS = {
     ['Known weaknesses', ['shodan-internetdb'], ['CVEs', 'Vulnerabilities']],
     ['Scans the internet', ['greynoise'], ['Internet scanner'], 'Not seen scanning'],
     ['On a spam block list', ['dnsbl'], ['Listed on', 'Listed']],
-    ['Tor exit node', ['tor-exit'], [], 'No', 'Yes'],
+    ['Tor network', ['tor-exit'], ['Tor relay'], 'Not part of it'],
   ],
   wallet: [
     ['Balance', COINS, ['Balance']],

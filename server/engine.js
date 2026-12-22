@@ -1,7 +1,6 @@
 // Search engine: runs every applicable module in parallel, streams results as they finish,
 // and runs follow-up searches (for example a domain's IP address) when the options allow it.
 import { EventEmitter } from 'node:events';
-import { randomBytes } from 'node:crypto';
 import { MODULES } from './modules/index.js';
 import { createHttp, fetchPublic } from './http.js';
 import { sniff } from './modules/image.js';
@@ -29,9 +28,8 @@ function release() {
   if (next) next();
 }
 
-export function newId() {
-  return randomBytes(9).toString('base64url').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12).padEnd(12, '0');
-}
+const ID_LETTERS = 'abcdefghijklmnopqrstuvwxyz234567';
+export const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (n) => ID_LETTERS[n % 32]).join('');
 
 export function sanitizeOptions(o = {}) {
   const timeout = Math.min(80, Math.max(25, Number(o.timeout) || 60));
@@ -160,6 +158,7 @@ async function loadImage(search, upload) {
     search.imageInfo = { name, source: 'url', url: search.query, size: r.buffer.length };
     return { buffer: r.buffer, name, source: 'url', url: search.query, contentType: r.headers.get('content-type') };
   } catch (err) {
+    if (err.hidden) return { error: 'That website does not let this page read its pictures. Save the picture, then upload it here' };
     return { error: `Could not download the image: ${err.message}` };
   }
 }
@@ -272,7 +271,7 @@ async function run(search, { image: upload, env, config }) {
   });
 
   // Let skipped-module microtasks flush before finishing.
-  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setTimeout(r, 0));
   clearTimeout(hardStop);
   search.status = search.stopped ? 'cancelled' : 'done';
   search.finished_at = new Date().toISOString();

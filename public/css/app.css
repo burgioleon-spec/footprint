@@ -1,7 +1,7 @@
-@font-face { font-family: Bricolage; src: url(/vendor/fonts/bricolage/bricolage-grotesque-latin-wght-normal.woff2) format("woff2"); font-weight: 200 800; font-display: swap }
-@font-face { font-family: Plex; src: url(/vendor/fonts/plex-sans/ibm-plex-sans-latin-400-normal.woff2) format("woff2"); font-weight: 400; font-display: swap }
-@font-face { font-family: Plex; src: url(/vendor/fonts/plex-sans/ibm-plex-sans-latin-600-normal.woff2) format("woff2"); font-weight: 600; font-display: swap }
-@font-face { font-family: Plex Mono; src: url(/vendor/fonts/plex-mono/ibm-plex-mono-latin-400-normal.woff2) format("woff2"); font-weight: 400; font-display: swap }
+@font-face { font-family: Bricolage; src: url(../vendor/fonts/bricolage/bricolage-grotesque-latin-wght-normal.woff2) format("woff2"); font-weight: 200 800; font-display: swap }
+@font-face { font-family: Plex; src: url(../vendor/fonts/plex-sans/ibm-plex-sans-latin-400-normal.woff2) format("woff2"); font-weight: 400; font-display: swap }
+@font-face { font-family: Plex; src: url(../vendor/fonts/plex-sans/ibm-plex-sans-latin-600-normal.woff2) format("woff2"); font-weight: 600; font-display: swap }
+@font-face { font-family: Plex Mono; src: url(../vendor/fonts/plex-mono/ibm-plex-mono-latin-400-normal.woff2) format("woff2"); font-weight: 400; font-display: swap }
 
 /* ---- colours and sizes */
 :root {

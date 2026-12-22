@@ -1,5 +1,9 @@
 // Talks to the server and keeps the searches that are open in this browser tab.
 
+/** True where Footprint runs without a server, inside this page. scripts/build-pages.js makes that version. */
+export const inPage = 'inPage' in document.documentElement.dataset;
+const inside = inPage ? import('../server/in-page/api.js').catch(() => null) : null;
+
 // ---------------------------------------------------------------- settings (kept in this browser)
 const guessCountry = () => {
   try {
@@ -50,15 +54,23 @@ export const showPictures = () => settings.pictures && !settings.calm;
 
 // ---------------------------------------------------------------- requests
 export class SignedOut extends Error {}
+const [AWAY, WHAT_TO_DO] = inPage ? ['Part of Footprint did not load', 'Check your connection, then try again.'] : ['Footprint is not answering', 'Start it again, or open its GitHub codespace again if it runs there.'];
 /** Footprint itself did not answer. */
 export class Unreachable extends Error {
-  constructor(title = 'Footprint is not answering', help = 'Start it again, or open its GitHub codespace again if it runs there.') {
+  constructor(title = AWAY, help = WHAT_TO_DO) {
     super(`${title}. ${help}`);
     Object.assign(this, { title, help });
   }
 }
 
+async function askThisPage(path, method, body) {
+  const local = await inside;
+  if (!local) throw new Unreachable();
+  return local.api(path, method, body);
+}
+
 export async function api(path, method = 'GET', body) {
+  if (inPage) return askThisPage(path, method, body);
   let r;
   let data;
   try {
@@ -78,6 +90,9 @@ export async function api(path, method = 'GET', body) {
   if (!r.ok) throw new Error(data.error);
   return data;
 }
+
+/** Where the picture that a search examined can be loaded from. */
+export const pictureAddress = async (rec) => rec.query || (inPage ? (await inside).pictureAddress(rec.id) : `/api/searches/${rec.id}/image`);
 
 export const meta = {};
 export const loadMeta = async () => Object.assign(meta, await api('/meta'));
@@ -134,10 +149,10 @@ export function closeAllTabs() {
   for (const [id, r] of records) if (r.status !== 'running') records.delete(id);
   saveTabs();
 }
-/** Searches that exist only on this page: finished, not saved on the server, not exported yet. */
+/** Searches that exist only on this page: not saved, and not exported yet. Without a server, a running search is one of them. */
 export const unsaved = (id) => {
   const r = records.get(id);
-  return Boolean(settings.warnUnsaved && r && r.options?.save === false && !r.exported);
+  return Boolean(settings.warnUnsaved && r && ((r.options?.save === false && !r.exported) || (inPage && r.status === 'running')));
 };
 
 /** Start a search. job: { type?, query, image? } */

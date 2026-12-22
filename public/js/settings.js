@@ -1,7 +1,7 @@
-// Settings. They are kept in this browser, except the list of switched-off sources, which is on the server.
-import { button, confirmDelete, count, dialog, fill, h, plural, toast } from './dom.js';
+// Settings. They are kept in this browser. The list of switched-off sources is kept with the searches.
+import { button, confirmDelete, count, dialog, fill, h, out, plural, toast } from './dom.js';
 import { problem } from './actions.js';
-import { api, changeSettings, meta, removeAllSearches, resetSettings, settings } from './store.js';
+import { api, changeSettings, inPage, meta, removeAllSearches, resetSettings, settings } from './store.js';
 
 const change = (key, inSearch) => (value) => changeSettings(inSearch ? { search: { [key]: value } } : { [key]: value });
 
@@ -50,9 +50,9 @@ export default async function page({ main, title }) {
       tick('Show the map tab', null, 'map'))),
     section('Privacy', h('div', { class: 'choices' },
       tick('Hide what I searched for from the browser tab title', null, 'maskTitle'),
-      tick('Open each search in a new browser tab', null, 'newTab'),
+      !inPage && tick('Open each search in a new browser tab', null, 'newTab'),
       tick('Warn me before I lose a search that is not saved', null, 'warnUnsaved'))),
-    section('Stored data', h('p', { class: 'muted' }, 'Searches, uploaded pictures and the board are stored in the data folder of the computer that runs Footprint.'), h('div', { class: 'row' },
+    section('Stored data', h('p', { class: 'muted' }, inPage ? 'Searches, pictures and the board are stored in this browser, on this device only. They go when you clear the browser’s data for this website.' : 'Searches, uploaded pictures and the board are stored in the data folder of the computer that runs Footprint.'), h('div', { class: 'row' },
       act('Forget cached answers', () => api('/cache/clear', 'POST'), (r) => (r.cleared ? `Forgot ${plural(r.cleared, 'cached answer')}` : 'Nothing was cached')),
       act('Delete all searches', async () => (await confirmDelete('Delete all searches?', 'This removes every saved search and uploaded picture. The board stays. This cannot be undone.', 'Delete all')) && removeAllSearches().then(() => true), 'All searches deleted'),
       button('Reset settings', async () => {
@@ -62,7 +62,7 @@ export default async function page({ main, title }) {
         toast('Settings reset');
       }))),
     meta.access_key_required && section('This device', h('p', { class: 'muted' }, 'You are signed in with the access key.'), button('Sign out', () => api('/session', 'DELETE').then(() => dispatchEvent(new Event('signedout')), problem), { icon: 'signout' })),
-    section('About', h('p', {}, `Footprint ${meta.version}, with ${count(meta.total_modules)} sources. `, h('a', { href: '#/sources' }, 'See the sources'), ' or ', h('a', { href: '#/api' }, 'use it from your own programs'), '.')),
+    section('About', h('p', {}, `Footprint ${meta.version}, with ${count(meta.total_modules)} sources. `, h('a', { href: '#/sources' }, 'See the sources'), ' or ', inPage ? out(meta.code, 'get the full version') : h('a', { href: '#/api' }, 'use it from your own programs'), '.')),
   );
   return null;
 }

@@ -2,13 +2,15 @@
   "name": "footprint-osint",
   "version": "1.0.0",
   "private": true,
+  "repository": "https://github.com/burgioleon-spec/footprint",
   "description": "Self-hosted OSINT search: look up an email, phone number, username, name, image, domain, IP address, crypto wallet or dark-web keyword across public sources.",
   "type": "module",
   "main": "server/index.js",
   "scripts": {
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
-    "selftest": "node scripts/selftest.js"
+    "selftest": "node scripts/selftest.js",
+    "build:pages": "node scripts/build-pages.js"
   },
   "engines": {
     "node": ">=20.12"

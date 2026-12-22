@@ -2,30 +2,12 @@
 import tls from 'node:tls';
 import * as dns from '../dns.js';
 import { assertPublicUrl, fetchPublic } from '../http.js';
+import { cardField, domainRegistration, findEntity } from './rdap.js';
 import { enc, iso, metaContent, htmlTitle, findEmails, registrable, socialPivot, unique, stripHtml } from './util.js';
-
-function vcardField(entity, field) {
-  const arr = entity?.vcardArray?.[1] || [];
-  const f = arr.find((x) => x[0] === field);
-  if (!f) return undefined;
-  const v = f[3];
-  return Array.isArray(v) ? v.filter(Boolean).join(', ') : v || undefined;
-}
 
 function rdapEvents(events) {
   const get = (action) => (events || []).find((e) => e.eventAction === action)?.eventDate;
   return { registered: get('registration'), expires: get('expiration'), changed: get('last changed') || get('last update of RDAP database') };
-}
-
-function findEntity(entities, role, depth = 0) {
-  for (const e of entities || []) {
-    if ((e.roles || []).includes(role)) return e;
-    if (depth < 2) {
-      const nested = findEntity(e.entities, role, depth + 1);
-      if (nested) return nested;
-    }
-  }
-  return undefined;
 }
 
 const TECH = [
@@ -105,7 +87,7 @@ export default [
       let d = null;
       let used;
       for (const c of candidates) {
-        d = await http.json(`https://rdap.org/domain/${enc(c)}`, { notFound: [404, 400], headers: { accept: 'application/rdap+json, application/json' } });
+        d = await domainRegistration(c, http);
         if (d) {
           used = c;
           break;
@@ -116,28 +98,28 @@ export default [
       const registrar = findEntity(d.entities, 'registrar');
       const registrant = findEntity(d.entities, 'registrant');
       const abuse = findEntity(registrar?.entities || d.entities, 'abuse');
-      const regOrg = vcardField(registrant, 'org') || vcardField(registrant, 'fn');
+      const regOrg = cardField(registrant, 'org') || cardField(registrant, 'fn');
       return {
         name: regOrg && !/redacted|privacy|withheld|not disclosed/i.test(regOrg) ? regOrg : undefined,
-        location: [vcardField(registrant, 'adr')].filter((x) => x && !/redacted/i.test(x)).join('') || undefined,
+        location: [cardField(registrant, 'adr')].filter((x) => x && !/redacted/i.test(x)).join('') || undefined,
         creation_date: iso(ev.registered),
         last_seen: undefined,
         profile_url: `https://client.rdap.org/?type=domain&object=${enc(used)}`,
         extra: {
           Domain: used,
-          Registrar: vcardField(registrar, 'fn'),
-          'Registrar abuse email': vcardField(abuse, 'email'),
+          Registrar: cardField(registrar, 'fn'),
+          'Registrar abuse email': cardField(abuse, 'email'),
           Registrant: regOrg,
           'Registrant country': registrant?.vcardArray?.[1]?.find((x) => x[0] === 'adr')?.[1]?.cc,
           Registered: iso(ev.registered),
           Expires: iso(ev.expires),
           Updated: iso(ev.changed),
           Status: (d.status || []).join(', ') || undefined,
-          Nameservers: (d.nameservers || []).map((n) => n.ldhName?.toLowerCase()).join(', ') || undefined,
+          Nameservers: (d.nameservers || []).map((n) => n.ldhName?.toLowerCase().replace(/\.$/, '')).join(', ') || undefined,
           DNSSEC: d.secureDNS?.delegationSigned,
         },
         tags: [(d.status || []).some((s) => /hold|redemption|pending delete/i.test(s)) && 'At risk', d.secureDNS?.delegationSigned && 'DNSSEC'],
-        pivots: [vcardField(registrant, 'email') && !/redacted|privacy/i.test(vcardField(registrant, 'email')) && { type: 'email', value: vcardField(registrant, 'email'), label: 'Registrant email' }],
+        pivots: [cardField(registrant, 'email') && !/redacted|privacy/i.test(cardField(registrant, 'email')) && { type: 'email', value: cardField(registrant, 'email'), label: 'Registrant email' }],
         events: [ev.registered && { date: ev.registered, title: `${used} registered` }, ev.changed && { date: ev.changed, title: `${used} registration updated` }, ev.expires && new Date(ev.expires) < new Date() && { date: ev.expires, title: `${used} registration expired` }],
         raw: { handle: d.handle, ldhName: d.ldhName, status: d.status, events: d.events, nameservers: (d.nameservers || []).map((n) => n.ldhName) },
       };

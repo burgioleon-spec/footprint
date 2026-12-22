@@ -50,10 +50,11 @@ export const showPictures = () => settings.pictures && !settings.calm;
 
 // ---------------------------------------------------------------- requests
 export class SignedOut extends Error {}
-/** Nothing came back from Footprint: it was closed, or its codespace is asleep. */
-export class Stopped extends Error {
-  constructor() {
-    super('Footprint is not answering. Start it again, or open its GitHub codespace again if it runs there.');
+/** Footprint itself did not answer. */
+export class Unreachable extends Error {
+  constructor(title = 'Footprint is not answering', help = 'Start it again, or open its GitHub codespace again if it runs there.') {
+    super(`${title}. ${help}`);
+    Object.assign(this, { title, help });
   }
 }
 
@@ -61,13 +62,15 @@ export async function api(path, method = 'GET', body) {
   let r;
   let data;
   try {
-    r = await fetch(`/api${path}`, { method, headers: body === undefined ? {} : { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
-    data = await r.json();
+    r = await fetch(`/api${path}`, { method, redirect: 'manual', headers: body === undefined ? {} : { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+    if (r.type !== 'opaqueredirect') data = await r.json();
   } catch {
-    throw new Stopped();
+    throw new Unreachable();
   }
+  // Footprint never sends the page elsewhere. GitHub does, to check the sign-in for a codespace, and only a full page load can follow.
+  if (r.type === 'opaqueredirect') throw new Unreachable('Your sign-in has run out', 'Load this page again to renew it.');
   // Footprint always says what is wrong. Any other failure comes from in between, such as GitHub while a codespace is asleep.
-  if (!r.ok && !data?.error) throw new Stopped();
+  if (!r.ok && !data?.error) throw new Unreachable();
   if (r.status === 401 && path !== '/session') {
     dispatchEvent(new Event('signedout'));
     throw new SignedOut('Sign in first');

@@ -1,6 +1,6 @@
 // Starts the interface: header, open searches, sign-in and page changes.
 import { button, dialog, h, icon, iconButton, logo, toast } from './dom.js';
-import { SignedOut, Stopped, TYPE_ICON, api, applyLook, closeAllTabs, closeTab, loadMeta, meta, onChange, openTabs, record, settings, typeLabel, unsaved } from './store.js';
+import { SignedOut, TYPE_ICON, Unreachable, api, applyLook, closeAllTabs, closeTab, loadMeta, meta, onChange, openTabs, record, settings, typeLabel, unsaved } from './store.js';
 
 const PAGES = {
   '': () => import('./home.js'),
@@ -84,8 +84,10 @@ async function route() {
     if (!meta.types) await loadMeta();
     if (!current()) return;
     if (!meta.signed_in) return signIn();
-    const { default: build } = await PAGES[page]().catch((err) => {
-      throw err instanceof TypeError && /module/i.test(err.message) ? new Stopped() : err; // the browser could not get the file
+    const { default: build } = await PAGES[page]().catch(async (err) => {
+      if (!/module/i.test(err.message)) throw err;
+      await api('/meta'); // the browser could not get the file; this finds out why
+      throw new Unreachable();
     });
     if (!current()) return;
     const made = await build({ main, params, title, current });
@@ -97,14 +99,14 @@ async function route() {
     }
   } catch (err) {
     if (!current() || err instanceof SignedOut) return;
-    const stopped = err instanceof Stopped;
+    const away = err instanceof Unreachable;
     title('Problem', true);
     main.classList.remove('full');
     main.replaceChildren(h('div', { class: 'empty' },
-      h('h1', { tabindex: -1 }, stopped ? 'Footprint is not answering' : 'This page did not load'),
-      h('p', { class: !stopped && 'error' }, stopped ? 'It may have been closed. Start it again, or open its GitHub codespace again if it runs there.' : err.message),
-      h('div', { class: 'row' }, button('Try again', tryAgain, { kind: 'main' }), !stopped && h('a', { class: 'btn', href: '#/' }, 'Go to search'))));
-    return stopped;
+      h('h1', { tabindex: -1 }, away ? err.title : 'This page did not load'),
+      h('p', { class: !away && 'error' }, away ? err.help : err.message),
+      h('div', { class: 'row' }, button('Try again', tryAgain, { kind: 'main' }), !away && h('a', { class: 'btn', href: '#/' }, 'Go to search'))));
+    return away;
   } finally {
     if (current()) main.removeAttribute('aria-busy');
   }
@@ -113,8 +115,9 @@ async function route() {
 async function tryAgain() {
   open = null;
   if (!(await route())) return;
-  // Some browsers remember that a file failed to load. If Footprint is back, start the page anew.
-  if (await api('/meta').then(() => true, () => false)) location.reload();
+  // Two things only a full page load can settle: a file that the browser remembers as failed, and GitHub checking the sign-in.
+  const r = await fetch('/', { redirect: 'manual', cache: 'no-store' }).catch(() => null);
+  if (r?.ok || r?.type === 'opaqueredirect') location.reload();
   else toast('Still no answer');
 }
 

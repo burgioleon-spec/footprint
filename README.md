@@ -41,7 +41,8 @@ Only the computer that runs Footprint can open it, and search engines are told t
 GitHub Pages cannot run Footprint, because it only serves fixed files. A codespace can:
 
 1. On the repository's page choose **Code**, then **Codespaces**, then **Create codespace on main**.
-2. Wait a few minutes the first time. Footprint starts by itself and opens at an address that ends in `app.github.dev`.
+2. Wait a few minutes the first time. If you are asked whether you trust the authors of the files, choose **Trust Folder & Continue**.
+3. Footprint starts by itself and opens at an address that ends in `app.github.dev`. If no page opens, click the address on the **Ports** tab.
 
 Only you can open that address, signed in to GitHub, as long as port 3000 stays **Private** in the **Ports** panel. That is how GitHub sets it up.
 

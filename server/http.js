@@ -6,6 +6,10 @@
 import dns from 'node:dns/promises';
 import net from 'node:net';
 
+// When a source has several addresses, Node gives each only 250 ms to answer before it drops
+// that attempt. Sources on the other side of the world need longer than that.
+net.setDefaultAutoSelectFamilyAttemptTimeout(1500);
+
 export const UA_API = 'Footprint/1.0 (self-hosted OSINT tool)';
 export const UA_BROWSER =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';

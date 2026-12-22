@@ -4,14 +4,18 @@ Footprint looks up an email address, phone number, username, name, picture, webs
 
 ## Start it
 
-You need [Node.js](https://nodejs.org) 20.12 or newer. In this folder, run:
+You need [Node.js](https://nodejs.org) 20.12 or newer.
+
+On Windows, double-click **Footprint.cmd** in this folder. It sets everything up the first time and opens the page in your browser. Close its window to stop Footprint.
+
+On any system you can also run these in this folder, then open <http://localhost:3000>:
 
 ```
 npm install
 npm start
 ```
 
-Then open <http://localhost:3000>. Press Ctrl + C to stop it. If PowerShell refuses to run `npm`, type `npm.cmd` instead.
+Press Ctrl + C to stop it. If PowerShell refuses to run `npm`, type `npm.cmd` instead.
 
 ## What is in it
 

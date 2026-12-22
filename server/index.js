@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
 import express from 'express';
 import { fileURLToPath } from 'node:url';
 import { getCountries, getCountryCallingCode } from 'libphonenumber-js/max';
@@ -368,13 +369,28 @@ app.use((err, req, res, next) => {
 
 export { app, summarize };
 
-const server = app.listen(PORT, HOST, () => {
-  const shown = HOST === '0.0.0.0' || HOST === '::' ? 'localhost' : HOST;
-  console.log(`\n  Footprint ${VERSION} is running at http://${shown}:${PORT}`);
+const shown = HOST === '0.0.0.0' || HOST === '::' ? 'localhost' : net.isIPv6(HOST) ? `[${HOST}]` : HOST;
+const address = `http://${shown}:${PORT}`;
+
+/** With "--open", shows the page in the browser. Footprint.cmd uses it. */
+const wantsBrowser = process.argv.includes('--open');
+function openBrowser() {
+  const [command, ...args] = process.platform === 'win32' ? ['cmd', '/c', 'start', '', address] : [process.platform === 'darwin' ? 'open' : 'xdg-open', address];
+  spawn(command, args, { stdio: 'ignore' }).on('error', () => console.log(`  Open ${address} in your browser.\n`));
+}
+
+const server = app.listen(PORT, HOST);
+server.on('listening', () => {
+  console.log(`\n  Footprint ${VERSION} is running at ${address}`);
   console.log(`  ${MODULES.length} modules loaded. Press Ctrl+C to stop.\n`);
+  if (wantsBrowser) openBrowser();
 });
-server.on('error', (err) => {
-  if (err.code === 'EADDRINUSE') console.error(`\n  Port ${PORT} is already in use. Set PORT in .env to use another port.\n`);
-  else console.error(err);
-  process.exit(1);
+server.on('error', async (err) => {
+  process.exitCode = 1;
+  if (err.code !== 'EADDRINUSE') return console.error(err);
+  const other = await fetch(`${address}/api/meta`, { signal: AbortSignal.timeout(3000) }).then((r) => r.json()).catch(() => null);
+  if (other?.name !== 'Footprint') return console.error(`\n  Port ${PORT} is already in use by another program. Set PORT in .env to use another port.\n`);
+  console.log(`\n  Footprint is already running at ${address}\n`);
+  process.exitCode = 0;
+  if (wantsBrowser) openBrowser();
 });

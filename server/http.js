@@ -1,0 +1,280 @@
+// Outbound HTTP helpers shared by every lookup module.
+// - per-request timeouts tied to the search's abort signal
+// - a small in-memory cache for repeat lookups
+// - per-host pacing for sources with strict rate limits
+// - SSRF protection for URLs that come from the user (images, websites)
+import dns from 'node:dns/promises';
+import net from 'node:net';
+
+export const UA_API = 'Footprint/1.0 (self-hosted OSINT tool)';
+export const UA_BROWSER =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+export class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+// ---------------------------------------------------------------- cache
+const cache = new Map();
+const CACHE_MAX = 800;
+
+function cacheGet(key) {
+  const hit = cache.get(key);
+  if (!hit) return undefined;
+  if (hit.expires < Date.now()) {
+    cache.delete(key);
+    return undefined;
+  }
+  return hit.value;
+}
+
+function cacheSet(key, value, ttlMs) {
+  if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value);
+  cache.set(key, { value, expires: Date.now() + ttlMs });
+}
+
+export function clearCache() {
+  const n = cache.size;
+  cache.clear();
+  return n;
+}
+
+// ---------------------------------------------------------------- pacing
+// Minimum gap between requests to the same host (ms). Sources not listed are not paced.
+const HOST_GAP = {
+  'nominatim.openstreetmap.org': 1100,
+  'api.jikan.moe': 400,
+  'www.reddit.com': 800,
+  'api.coingecko.com': 1500,
+  'crt.sh': 500,
+  'api.github.com': 150,
+  'api.ethplorer.io': 550,
+};
+const nextSlot = new Map();
+
+async function pace(host) {
+  const gap = HOST_GAP[host];
+  if (!gap) return;
+  const now = Date.now();
+  const at = Math.max(now, nextSlot.get(host) || 0);
+  nextSlot.set(host, at + gap);
+  if (at > now) await new Promise((r) => setTimeout(r, at - now));
+}
+
+// ---------------------------------------------------------------- core request
+async function readLimited(res, maxBytes) {
+  if (!res.body) return Buffer.alloc(0);
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of res.body) {
+    size += chunk.length;
+    if (size > maxBytes) {
+      chunks.push(chunk.subarray(0, Math.max(0, chunk.length - (size - maxBytes))));
+      break;
+    }
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks.map((c) => Buffer.from(c)));
+}
+
+/**
+ * Perform one HTTP request.
+ * @returns {Promise<{status:number, ok:boolean, url:string, headers:Headers, text:string, buffer:Buffer, json:()=>any}>}
+ */
+export async function request(url, opts = {}) {
+  const canRetry = (opts.method || 'GET') === 'GET' && !opts.noRetry && !opts.signal?.aborted;
+  const started = Date.now();
+  const r = await once(url, opts);
+  // Gateways often fail once and then answer, so ask a second time if there is still time.
+  if (canRetry && [500, 502, 503, 504].includes(r.status) && Date.now() - started < 6000) {
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    if (!opts.signal?.aborted) return once(url, opts);
+  }
+  return r;
+}
+
+const SLOW = 'The source did not answer in time';
+const CUT = 'The source closed the connection';
+const LOST = 'The address of the source could not be found. Is this computer online?';
+const CONNECTION = {
+  UND_ERR_CONNECT_TIMEOUT: SLOW,
+  UND_ERR_HEADERS_TIMEOUT: SLOW,
+  UND_ERR_BODY_TIMEOUT: SLOW,
+  ETIMEDOUT: SLOW,
+  ECONNRESET: CUT,
+  UND_ERR_SOCKET: CUT,
+  ECONNREFUSED: 'The source refused the connection',
+  ENOTFOUND: LOST,
+  EAI_AGAIN: LOST,
+};
+
+async function once(url, opts) {
+  const {
+    method = 'GET',
+    headers = {},
+    body,
+    browser = false,
+    timeout = 15000,
+    signal,
+    redirect = 'follow',
+    cacheTtl = 0,
+    maxBytes = 6_000_000,
+  } = opts;
+
+  const cacheKey = method === 'GET' && cacheTtl ? `${url}|${browser}|${JSON.stringify(headers)}` : null;
+  if (cacheKey) {
+    const hit = cacheGet(cacheKey);
+    if (hit) return hit;
+  }
+
+  const u = new URL(url);
+  await pace(u.host);
+
+  const isJsonBody = body !== undefined && body !== null && typeof body === 'object' && !(body instanceof Uint8Array) && !(body instanceof URLSearchParams);
+  const signals = [AbortSignal.timeout(timeout)];
+  if (signal) signals.push(signal);
+
+  let res;
+  try {
+    res = await fetch(url, {
+      method,
+      redirect,
+      body: isJsonBody ? JSON.stringify(body) : body,
+      headers: {
+        'user-agent': browser ? UA_BROWSER : UA_API,
+        'accept-language': 'en-US,en;q=0.9',
+        ...(browser ? { accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' } : {}),
+        ...(isJsonBody ? { 'content-type': 'application/json' } : {}),
+        ...headers,
+      },
+      signal: AbortSignal.any(signals),
+    });
+  } catch (err) {
+    if (err?.name === 'TimeoutError') throw new Error(`Timed out after ${Math.round(timeout / 1000)}s`);
+    if (err?.name === 'AbortError') throw new Error('Cancelled');
+    const cause = err?.cause?.code || err?.cause?.message || err?.message;
+    throw new Error(CONNECTION[cause] || `Could not connect to the source (${cause})`);
+  }
+
+  const buffer = await readLimited(res, maxBytes);
+  const text = buffer.toString('utf8');
+  const out = {
+    status: res.status,
+    ok: res.ok,
+    url: res.url || url,
+    headers: res.headers,
+    text,
+    buffer,
+    json() {
+      return JSON.parse(text);
+    },
+  };
+  if (cacheKey && res.ok) cacheSet(cacheKey, out, cacheTtl);
+  return out;
+}
+
+export function describeStatus(status) {
+  if (status === 202) return 'The site asked for a browser check (HTTP 202)';
+  if (status === 429) return 'Rate limited by the source (HTTP 429)';
+  if (status === 401) return 'The source asks for a sign-in (HTTP 401)';
+  if (status === 403) return 'Blocked by the source (HTTP 403)';
+  if (status === 451) return 'The source may not show this for legal reasons (HTTP 451)';
+  if (status >= 500) return `Source unavailable (HTTP ${status})`;
+  return `Unexpected response (HTTP ${status})`;
+}
+
+/**
+ * Build the per-module HTTP client handed to lookup modules.
+ * json()/text() return null for "not found" statuses (404 by default) and throw for other failures.
+ */
+export function createHttp(signal) {
+  async function json(url, opts = {}) {
+    const { notFound = [404], ...rest } = opts;
+    const r = await request(url, { signal, ...rest, headers: { accept: 'application/json', ...(rest.headers || {}) } });
+    if (notFound.includes(r.status)) return null;
+    if (!r.ok) throw new HttpError(r.status, describeStatus(r.status));
+    const t = r.text.trim();
+    if (!t || t === 'null') return null;
+    try {
+      return JSON.parse(t);
+    } catch {
+      throw new Error('The source returned something that is not JSON');
+    }
+  }
+
+  async function text(url, opts = {}) {
+    const { notFound = [404, 410], ...rest } = opts;
+    const r = await request(url, { signal, ...rest });
+    if (notFound.includes(r.status)) return null;
+    if (!r.ok) throw new HttpError(r.status, describeStatus(r.status));
+    return r;
+  }
+
+  async function raw(url, opts = {}) {
+    return request(url, { signal, ...opts });
+  }
+
+  return { json, text, raw, signal };
+}
+
+// ---------------------------------------------------------------- SSRF guard
+export function isPrivateIp(ip) {
+  if (net.isIPv4(ip)) {
+    const [a, b] = ip.split('.').map(Number);
+    return (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 198 && (b === 18 || b === 19)) ||
+      a >= 224
+    );
+  }
+  if (net.isIPv6(ip)) {
+    const l = ip.toLowerCase();
+    if (l.startsWith('::ffff:')) return isPrivateIp(l.slice(7));
+    return l === '::' || l === '::1' || l.startsWith('fc') || l.startsWith('fd') || l.startsWith('fe8') || l.startsWith('fe9') || l.startsWith('fea') || l.startsWith('feb') || l.startsWith('ff');
+  }
+  return true;
+}
+
+export async function assertPublicUrl(raw) {
+  let u;
+  try {
+    u = new URL(raw);
+  } catch {
+    throw new Error('Not a valid URL');
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('Only http and https URLs are allowed');
+  const host = u.hostname.replace(/^\[|\]$/g, '');
+  if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
+    throw new Error('Refusing to fetch a local address');
+  }
+  const addrs = net.isIP(host) ? [{ address: host }] : await dns.lookup(host, { all: true }).catch(() => []);
+  if (!addrs.length) throw new Error(`Could not resolve ${host}`);
+  for (const a of addrs) if (isPrivateIp(a.address)) throw new Error('Refusing to fetch a private or local network address');
+  return u;
+}
+
+/** Fetch a user-supplied URL, re-checking every redirect hop against the SSRF guard. */
+export async function fetchPublic(url, opts = {}) {
+  let current = url;
+  for (let hop = 0; hop < 6; hop++) {
+    await assertPublicUrl(current);
+    const r = await request(current, { ...opts, redirect: 'manual' });
+    if (r.status >= 300 && r.status < 400 && r.headers.get('location')) {
+      current = new URL(r.headers.get('location'), current).toString();
+      continue;
+    }
+    r.url = current;
+    r.redirects = hop;
+    return r;
+  }
+  throw new Error('Too many redirects');
+}

@@ -1,0 +1,10 @@
+{
+  "name": "Footprint",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:24-bookworm",
+  "postCreateCommand": "npm ci",
+  "postAttachCommand": "npm start",
+  "forwardPorts": [3000],
+  "portsAttributes": {
+    "3000": { "label": "Footprint", "onAutoForward": "openBrowser" }
+  }
+}

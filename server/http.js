@@ -191,9 +191,14 @@ async function once(url, opts) {
   return out;
 }
 
-export function describeStatus({ status, headers }) {
+/** True if the source refused because there were too many lookups. Some say so with the status that others use for "not found". */
+const limited = ({ status, headers, text = '' }) =>
+  status === 429 || (status === 403 && headers.get('x-ratelimit-remaining') === '0') || (status >= 400 && !/^\s*</.test(text) && /rate.?limit|too many requests/i.test(text.slice(0, 1000)));
+
+export function describeStatus(r) {
+  const { status } = r;
   if (status === 202) return 'The site asked for a human check (HTTP 202)';
-  if (status === 429 || (status === 403 && headers.get('x-ratelimit-remaining') === '0')) return `Too many lookups for this source. Try again later (HTTP ${status})`;
+  if (limited(r)) return `Too many lookups for this source. Try again later (HTTP ${status})`;
   if (status === 401) return 'The source asks for a sign-in (HTTP 401)';
   if (status === 403) return 'Blocked by the source (HTTP 403)';
   if (status === 451) return 'The source may not show this for legal reasons (HTTP 451)';
@@ -235,7 +240,7 @@ export function createHttp(signal) {
   async function json(url, opts = {}) {
     const { notFound = [404], needs, says, ...rest } = opts;
     const r = await request(url, { signal, ...rest, headers: { accept: 'application/json', ...(rest.headers || {}) } });
-    if (r.status === 204 || (notFound.includes(r.status) && (!says || says.test(r.text)))) return null;
+    if (r.status === 204 || (notFound.includes(r.status) && !limited(r) && (!says || says.test(r.text)))) return null;
     if (!r.ok) throw new HttpError(r.status, describeStatus(r));
     assertAnswer(r);
     const t = r.text.trim();
@@ -266,7 +271,7 @@ export function createHttp(signal) {
   async function text(url, opts = {}) {
     const { notFound = [404, 410], ...rest } = opts;
     const r = await request(url, { signal, ...rest });
-    if (notFound.includes(r.status)) return null;
+    if (notFound.includes(r.status) && !limited(r)) return null;
     if (!r.ok) throw new HttpError(r.status, describeStatus(r));
     assertAnswer(r);
     return r;

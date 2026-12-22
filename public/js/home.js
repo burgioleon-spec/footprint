@@ -1,5 +1,5 @@
 // The start page: the search box, its options and recent searches.
-import { button, count, day, h, icon, iconButton, plural } from './dom.js';
+import { add, button, count, day, h, icon, iconButton, plural } from './dom.js';
 import { LAWFUL, go, problem, word } from './actions.js';
 import { searchOptions } from './settings.js';
 import { sole } from './sole.js';
@@ -148,7 +148,7 @@ export default async function page({ main, title, current, params: [presetType, 
     }
   }
 
-  form.append(picks, h('div', { class: 'box' }, box, submit), file, drop, hint, error, h('label', { class: 'check' }, lawful, h('span', {}, LAWFUL)), h('details', { class: 'options' }, h('summary', {}, 'Search options'), searchOptions()),
+  add(form, picks, h('div', { class: 'box' }, box, submit), file, drop, hint, error, h('label', { class: 'check' }, lawful, h('span', {}, LAWFUL)), h('details', { class: 'options' }, h('summary', {}, 'Search options'), searchOptions()),
     inPage && h('p', { class: 'muted' }, 'Searches run in your browser and are saved only there. The sources see your IP address, as with any website you visit.'));
   main.replaceChildren(h('div', { class: 'home' },
     h('div', { class: 'lead-in' },

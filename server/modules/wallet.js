@@ -91,7 +91,7 @@ export async function resolveEvm(query, http) {
   if (!ensCache.has(q)) {
     let r;
     try {
-      r = await http.json(`https://api.ensideas.com/ens/resolve/${enc(q)}`, { timeout: 12000 });
+      r = await http.json(`https://api.ensideas.com/ens/resolve/${enc(q)}`, { needs: 'address', timeout: 12000 });
     } catch (err) {
       if (isAddress) return { address: q };
       throw new Error(`Could not look up the ENS name (${err.message})`);
@@ -119,7 +119,7 @@ async function evmChain(chain, address, http) {
 }
 
 // Ethplorer indexes Ethereum mainnet. "freekey" is its public key for light use.
-const ethplorer = (path, http, env, extra = '') => http.json(`https://api.ethplorer.io/${path}?apiKey=${enc(env.ETHPLORER_API_KEY || 'freekey')}${extra}`, { timeout: 15000, cacheTtl: 5 * 60e3, maxBytes: 12_000_000 });
+const ethplorer = (path, needs, http, env, extra = '') => http.json(`https://api.ethplorer.io/${path}?apiKey=${enc(env.ETHPLORER_API_KEY || 'freekey')}${extra}`, { needs, timeout: 15000, cacheTtl: 5 * 60e3, maxBytes: 12_000_000 });
 
 export default [
   {
@@ -139,12 +139,13 @@ export default [
       const [chains, px, info, txs] = await Promise.all([
         Promise.all(EVM_CHAINS.map((c) => evmChain(c, address, http).catch(() => null))),
         prices(http),
-        ethplorer(`getAddressInfo/${address}`, http, env).catch(() => null),
-        ethplorer(`getAddressTransactions/${address}`, http, env, '&limit=100').catch(() => null),
+        ethplorer(`getAddressInfo/${address}`, 'address', http, env).catch(() => undefined),
+        ethplorer(`getAddressTransactions/${address}`, Array, http, env, '&limit=100').catch(() => undefined),
       ]);
       const answered = chains.filter(Boolean);
       if (!answered.length && !info) throw new Error('None of the public nodes answered');
       const silent = EVM_CHAINS.filter((_, i) => !chains[i]).map((c) => c.label);
+      if (info === undefined || txs === undefined) silent.push(`Ethplorer (${[info === undefined && 'tokens', txs === undefined && 'transactions'].filter(Boolean).join(' and ')})`);
       const used = answered.filter((c) => c.balance > 0 || c.sent > 0 || c.contract);
       const usdOf = (c) => (px[c.chain.coin]?.usd === undefined ? undefined : c.balance * px[c.chain.coin].usd);
 
@@ -172,7 +173,10 @@ export default [
       const eth = answered.find((c) => c.chain.id === 'ethereum') || { chain: EVM_CHAINS[0], balance: info?.ETH?.balance || 0, sent: undefined, contract: Boolean(info?.contractInfo) };
       const total = used.reduce((n, c) => n + (usdOf(c) || 0), 0);
       const tokenTotal = tokens.reduce((n, t) => n + t.usd, 0);
-      if (!used.length && !list.length && !tokens.length) return null;
+      if (!used.length && !list.length && !tokens.length) {
+        if (silent.length) throw new Error(`Not found on the networks that answered. No answer from ${silent.join(', ')}`);
+        return null;
+      }
       const main = {
         id: address,
         name: ens || info?.tokenInfo?.name,
@@ -229,7 +233,7 @@ export default [
     async run({ query, http }) {
       const w = walletChain(query);
       if (!w || !['evm', 'ens'].includes(w.chain)) return null;
-      const d = await http.json(`https://api.ensdata.net/${enc(query)}`, { notFound: [404] });
+      const d = await http.json(`https://api.ensdata.net/${enc(query)}`, { needs: 'address', notFound: [404] });
       const ens = d?.ens_primary || d?.ens;
       if (!ens) return null;
       const f = d.farcaster || {};
@@ -266,12 +270,12 @@ export default [
     test: { positive: '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa' },
     async run({ query, http }) {
       if (walletChain(query)?.chain !== 'btc') return null;
-      const a = await http.json(`https://mempool.space/api/address/${enc(query)}`, { notFound: [400, 404] });
+      const a = await http.json(`https://mempool.space/api/address/${enc(query)}`, { needs: 'chain_stats', notFound: [400, 404] });
       if (!a || !a.chain_stats) return null;
       const cs = a.chain_stats;
       const ms = a.mempool_stats || {};
       if (!cs.tx_count && !ms.tx_count) return null;
-      const txs = await http.json(`https://mempool.space/api/address/${enc(query)}/txs`).catch(() => []);
+      const txs = await http.json(`https://mempool.space/api/address/${enc(query)}/txs`, { needs: Array }).catch(() => []);
       const dates = (txs || []).map((t) => t.status?.block_time && t.status.block_time * 1000).filter(Boolean).sort((x, y) => x - y).map((t) => new Date(t).toISOString());
       const balance = (cs.funded_txo_sum - cs.spent_txo_sum) / 1e8;
       const px = (await prices(http)).bitcoin?.usd;
@@ -321,7 +325,7 @@ export default [
       const chain = walletChain(query)?.chain;
       if (!['ltc', 'doge'].includes(chain)) return null;
       const coin = chain === 'ltc' ? { path: 'ltc', symbol: 'LTC', label: 'Litecoin', cg: 'litecoin' } : { path: 'doge', symbol: 'DOGE', label: 'Dogecoin', cg: 'dogecoin' };
-      const a = await http.json(`https://api.blockcypher.com/v1/${coin.path}/main/addrs/${enc(query)}?limit=50`, { notFound: [404, 400] });
+      const a = await http.json(`https://api.blockcypher.com/v1/${coin.path}/main/addrs/${enc(query)}?limit=50`, { needs: 'n_tx', notFound: [404, 400] });
       if (!a || (!a.n_tx && !a.unconfirmed_n_tx)) return null;
       const dates = unique((a.txrefs || []).map((t) => t.confirmed)).sort();
       const balance = a.final_balance / 1e8;
@@ -348,7 +352,7 @@ export default [
     test: { positive: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t' }, // USDT contract
     async run({ query, http }) {
       if (walletChain(query)?.chain !== 'tron') return null;
-      const r = await http.json(`https://api.trongrid.io/v1/accounts/${enc(query)}`, { notFound: [404, 400] });
+      const r = await http.json(`https://api.trongrid.io/v1/accounts/${enc(query)}`, { needs: 'data', notFound: [404, 400] });
       const a = r?.data?.[0];
       if (!a) return null;
       const t = await http.json(`https://api.trongrid.io/v1/accounts/${enc(query)}/transactions?limit=100&only_from=true`).catch(() => null);
@@ -380,7 +384,7 @@ export default [
     test: { positive: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' }, // token program
     async run({ query, http }) {
       if (walletChain(query)?.chain !== 'sol') return null;
-      const rpc = (method, params) => http.search('https://api.mainnet-beta.solana.com', { method: 'POST', body: { jsonrpc: '2.0', id: 1, method, params } });
+      const rpc = (method, params) => http.search('https://api.mainnet-beta.solana.com', { needs: 'jsonrpc', method: 'POST', body: { jsonrpc: '2.0', id: 1, method, params } });
       const [bal, sigs] = await Promise.all([rpc('getBalance', [query]), rpc('getSignaturesForAddress', [query, { limit: 100 }]).catch(() => null)]);
       if (bal?.error) {
         if (bal.error.code === -32602) return null; // not a Solana address after all
@@ -388,7 +392,10 @@ export default [
       }
       const lamports = bal?.result?.value || 0;
       const list = sigs?.result || [];
-      if (!lamports && !list.length) return null;
+      if (!lamports && !list.length) {
+        if (!sigs?.result) throw new Error('The Solana node did not list the transactions');
+        return null;
+      }
       const dates = list.map((s) => s.blockTime && new Date(s.blockTime * 1000).toISOString()).filter(Boolean).sort();
       const sol = lamports / 1e9;
       const px = (await prices(http)).solana?.usd;

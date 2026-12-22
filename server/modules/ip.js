@@ -23,7 +23,7 @@ export default [
     test: { positive: '8.8.8.8' },
     async run({ query, http }) {
       if (isPrivateIp(query)) return { extra: { Scope: 'Private or reserved address (not routed on the internet)' }, tags: ['Private range'] };
-      let d = await http.json(`https://ipwho.is/${enc(query)}`, { cacheTtl: 3600e3 }).catch(() => null);
+      let d = await http.json(`https://ipwho.is/${enc(query)}`, { needs: 'success', cacheTtl: 3600e3 }).catch(() => null);
       if (d && d.success !== false) {
         return {
           location: [d.city, d.region, d.country].filter(Boolean).join(', ') || undefined,
@@ -122,7 +122,7 @@ export default [
     test: { positive: '8.8.8.8' },
     async run({ query, http }) {
       if (!net.isIPv4(query) || isPrivateIp(query)) return null;
-      const d = await http.json(`https://internetdb.shodan.io/${enc(query)}`, { notFound: [404] });
+      const d = await http.json(`https://internetdb.shodan.io/${enc(query)}`, { needs: 'ports', notFound: [404] });
       if (!d || (!d.ports?.length && !d.hostnames?.length)) return null;
       return {
         profile_url: `https://www.shodan.io/host/${query}`,
@@ -142,7 +142,7 @@ export default [
     test: { negative: '8.8.8.8' },
     async run({ query, http }) {
       const wanted = net.isIPv6(query) ? `[${query}]` : query;
-      const d = await http.search(`https://onionoo.torproject.org/details?search=${enc(wanted)}&fields=nickname,or_addresses,exit_addresses,flags,first_seen,as_name`);
+      const d = await http.search(`https://onionoo.torproject.org/details?search=${enc(wanted)}&fields=nickname,or_addresses,exit_addresses,flags,first_seen,as_name`, { needs: 'relays' });
       // The search also finds addresses that only start the same.
       const leaves = (r) => r.exit_addresses?.includes(query);
       const runs = (r) => r.or_addresses?.some((a) => a.replace(/:\d+$/, '') === wanted);
@@ -213,7 +213,7 @@ export default [
     async run({ query, http, env }) {
       if (isPrivateIp(query)) return null;
       const headers = env.GREYNOISE_API_KEY ? { key: env.GREYNOISE_API_KEY } : {};
-      const d = await http.json(`https://api.greynoise.io/v3/community/${enc(query)}`, { headers, notFound: [404] });
+      const d = await http.json(`https://api.greynoise.io/v3/community/${enc(query)}`, { needs: 'noise', headers, notFound: [404] });
       if (!d || (!d.noise && !d.riot)) return null;
       return {
         name: d.name && d.name !== 'unknown' ? d.name : undefined,
@@ -234,7 +234,7 @@ export default [
     requires: ['ABUSEIPDB_API_KEY'],
     test: { positive: '8.8.8.8' },
     async run({ query, http, env }) {
-      const r = await http.search(`https://api.abuseipdb.com/api/v2/check?ipAddress=${enc(query)}&maxAgeInDays=365`, { headers: { key: env.ABUSEIPDB_API_KEY } });
+      const r = await http.search(`https://api.abuseipdb.com/api/v2/check?ipAddress=${enc(query)}&maxAgeInDays=365`, { needs: 'data', headers: { key: env.ABUSEIPDB_API_KEY } });
       const d = r?.data;
       if (!d) return null;
       return {

@@ -19,7 +19,7 @@ export default [
     test: { positive: 'octocat', negative: NEG_USERNAME },
     async run({ query, http, env }) {
       if (!/^[A-Za-z0-9-]{1,39}$/.test(query)) return null;
-      const u = await http.json(`https://api.github.com/users/${enc(query)}`, { headers: githubHeaders(env) });
+      const u = await http.json(`https://api.github.com/users/${enc(query)}`, { needs: 'login', headers: githubHeaders(env) });
       if (!u || !u.login) return null;
       return {
         id: u.id,
@@ -49,7 +49,7 @@ export default [
     types: ['username'],
     test: { positive: 'gitlab-bot', negative: NEG_USERNAME },
     async run({ query, http }) {
-      const list = await http.search(`https://gitlab.com/api/v4/users?username=${enc(query)}`);
+      const list = await http.search(`https://gitlab.com/api/v4/users?username=${enc(query)}`, { needs: Array });
       if (!Array.isArray(list) || !list.length) return null;
       let d = list[0];
       try {
@@ -87,7 +87,7 @@ export default [
     async run({ query, http, env }) {
       if (!/^[\w-]{3,20}$/.test(query)) return null;
       const token = await redditToken(http, env);
-      const r = await http.json(`https://oauth.reddit.com/user/${enc(query)}/about?raw_json=1`, { headers: { authorization: `Bearer ${token}` } });
+      const r = await http.json(`https://oauth.reddit.com/user/${enc(query)}/about?raw_json=1`, { needs: 'data.name', headers: { authorization: `Bearer ${token}` } });
       const d = r?.data;
       if (!d || !d.name) return null;
       const sub = d.subreddit || {};
@@ -115,7 +115,7 @@ export default [
     types: ['username'],
     test: { positive: 'whoishiring', negative: NEG_USERNAME },
     async run({ query, http }) {
-      const d = await http.json(`https://hacker-news.firebaseio.com/v0/user/${enc(query)}.json`);
+      const d = await http.json(`https://hacker-news.firebaseio.com/v0/user/${enc(query)}.json`, { needs: 'id' });
       if (!d || !d.id) return null;
       return {
         id: d.id,
@@ -136,7 +136,7 @@ export default [
     test: { positive: 'chris', negative: NEG_USERNAME },
     async run({ query, http }) {
       if (!/^[a-z0-9_]{2,16}$/i.test(query)) return null;
-      const r = await http.search(`https://keybase.io/_/api/1.0/user/lookup.json?usernames=${enc(query.toLowerCase())}`);
+      const r = await http.search(`https://keybase.io/_/api/1.0/user/lookup.json?usernames=${enc(query.toLowerCase())}`, { needs: 'status.code' });
       if (!r || (r.status && r.status.code !== 0)) {
         if (r?.status?.name === 'NOT_FOUND' || r?.status?.code === 205 || !r) return null;
         throw new Error(r.status.desc || 'Keybase lookup failed');
@@ -178,7 +178,7 @@ export default [
     test: { positive: 'hikaru', negative: NEG_USERNAME },
     async run({ query, http }) {
       if (!/^[\w-]{3,25}$/.test(query)) return null;
-      const d = await http.json(`https://api.chess.com/pub/player/${enc(query.toLowerCase())}`, { notFound: [404, 410] });
+      const d = await http.json(`https://api.chess.com/pub/player/${enc(query.toLowerCase())}`, { needs: 'username', notFound: [404, 410] });
       if (!d || !d.username) return null;
       return {
         id: d.player_id,
@@ -206,7 +206,7 @@ export default [
     test: { positive: 'lichess', negative: NEG_USERNAME },
     async run({ query, http }) {
       if (!/^[\w-]{2,30}$/.test(query)) return null;
-      const d = await http.json(`https://lichess.org/api/user/${enc(query)}`);
+      const d = await http.json(`https://lichess.org/api/user/${enc(query)}`, { needs: 'id' });
       if (!d || !d.id) return null;
       const p = d.profile || {};
       const realName = [p.firstName, p.lastName].filter(Boolean).join(' ') || p.realName;
@@ -242,7 +242,7 @@ export default [
     async run({ query, http }) {
       if (!/^[a-z0-9]{2,30}$/i.test(query)) return null;
       const name = query.toLowerCase();
-      const d = await http.json(`https://hub.docker.com/v2/users/${enc(name)}/`, { notFound: [404, 400] });
+      const d = await http.json(`https://hub.docker.com/v2/users/${enc(name)}/`, { needs: 'id', notFound: [404, 400] });
       if (d && d.username) {
         return {
           id: d.id,
@@ -257,7 +257,7 @@ export default [
           raw: d,
         };
       }
-      const o = await http.json(`https://hub.docker.com/v2/orgs/${enc(name)}/`, { notFound: [404, 400, 401, 403] });
+      const o = await http.json(`https://hub.docker.com/v2/orgs/${enc(name)}/`, { needs: 'orgname', notFound: [404, 400] });
       if (!o || !o.orgname) return null;
       return {
         id: o.id,
@@ -281,7 +281,7 @@ export default [
     types: ['username'],
     test: { positive: 'ben', negative: NEG_USERNAME },
     async run({ query, http }) {
-      const d = await http.json(`https://dev.to/api/users/by_username?url=${enc(query)}`);
+      const d = await http.json(`https://dev.to/api/users/by_username?url=${enc(query)}`, { needs: 'username' });
       if (!d || !d.username) return null;
       return {
         id: d.id,
@@ -307,7 +307,7 @@ export default [
     test: { positive: 'tourist', negative: NEG_USERNAME },
     async run({ query, http }) {
       if (!/^[\w.-]{3,24}$/.test(query)) return null;
-      const r = await http.json(`https://codeforces.com/api/user.info?handles=${enc(query)}`, { notFound: [400] });
+      const r = await http.json(`https://codeforces.com/api/user.info?handles=${enc(query)}`, { needs: 'result', notFound: [400], says: /not found/i });
       if (!r || r.status !== 'OK' || !r.result?.length) return null;
       const d = r.result[0];
       return {
@@ -334,7 +334,7 @@ export default [
     async run({ query, http }) {
       const actor = query.includes('.') ? query.toLowerCase() : `${query.toLowerCase()}.bsky.social`;
       if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(actor)) return null;
-      const d = await http.json(`https://public.api.bsky.app/xrpc/app.bsky.actor.getProfile?actor=${enc(actor)}`, { notFound: [400, 404] });
+      const d = await http.json(`https://public.api.bsky.app/xrpc/app.bsky.actor.getProfile?actor=${enc(actor)}`, { needs: 'did', notFound: [400, 404], says: /not found|valid did/i });
       if (!d || !d.did) return null;
       // Some people ask Bluesky not to show their profile to signed-out visitors, so only say that it exists.
       if ((d.labels || []).some((l) => l.val === '!no-unauthenticated')) {
@@ -368,22 +368,22 @@ export default [
       const instances = ['mastodon.social', 'mstdn.social', 'mastodon.online', 'infosec.exchange', 'fosstodon.org', 'hachyderm.io', 'mas.to'];
       const targets = fq ? [[fq[2].toLowerCase(), fq[1]]] : instances.map((i) => [i, query]);
       if (!fq && !/^\w{1,30}$/.test(query)) return null;
-      let failures = 0;
+      const silent = [];
       const found = (
         await Promise.all(
           targets.map(async ([inst, user]) => {
             try {
-              const d = await http.json(`https://${inst}/api/v1/accounts/lookup?acct=${enc(user)}`, { notFound: [404, 410], timeout: 10000 });
+              const d = await http.json(`https://${inst}/api/v1/accounts/lookup?acct=${enc(user)}`, { needs: 'id', notFound: [404, 410], timeout: 10000 });
               return d && d.id && !String(d.acct || '').includes('@') ? { inst, d } : null;
             } catch {
-              failures++;
+              silent.push(inst);
               return null;
             }
           }),
         )
       ).filter(Boolean);
       if (!found.length) {
-        if (failures === targets.length) throw new Error('No Mastodon instance answered');
+        if (silent.length) throw new Error(`${silent.length < targets.length ? 'Not found on the servers that answered. ' : ''}No answer from ${silent.join(', ')}`);
         return null;
       }
       return found.map(({ inst, d }) => ({
@@ -518,7 +518,7 @@ export default [
       try {
         user = JSON.parse(hyd).find((e) => e.hydratable === 'user')?.data;
       } catch {
-        user = undefined;
+        throw unreadable();
       }
       if (!user) return null;
       return {
@@ -616,7 +616,7 @@ export default [
     async run({ query, http }) {
       const u = query.toLowerCase();
       if (!/^[a-z0-9._-]{1,214}$/.test(u)) return null;
-      const r = await http.search(`https://registry.npmjs.org/-/v1/search?text=maintainer:${enc(u)}&size=25`);
+      const r = await http.search(`https://registry.npmjs.org/-/v1/search?text=maintainer:${enc(u)}&size=25`, { needs: 'total' });
       if (!r || !r.total) return null;
       const pkgs = r.objects.map((o) => o.package);
       const people = pkgs.flatMap((p) => [...(p.maintainers || []), p.publisher].filter(Boolean)).filter((m) => m.username?.toLowerCase() === u);
@@ -640,7 +640,7 @@ export default [
     types: ['username'],
     test: { positive: 'Jimbo_Wales', negative: NEG_USERNAME },
     async run({ query, http }) {
-      const r = await http.search(`https://en.wikipedia.org/w/api.php?action=query&list=users|usercontribs&ususers=${enc(query)}&ucuser=${enc(query)}&uclimit=1&usprop=editcount|registration|gender|groups|blockinfo&format=json&formatversion=2`, { notFound: [404, 400] });
+      const r = await http.search(`https://en.wikipedia.org/w/api.php?action=query&list=users|usercontribs&ususers=${enc(query)}&ucuser=${enc(query)}&uclimit=1&usprop=editcount|registration|gender|groups|blockinfo&format=json&formatversion=2`, { needs: 'query.users', notFound: [404, 400] });
       const u = r?.query?.users?.[0];
       if (!u || u.missing || u.invalid) return null;
       const last = r.query.usercontribs?.[0];
@@ -669,7 +669,7 @@ export default [
       if (!/^[\w-]{2,16}$/.test(query)) return null;
       let r;
       try {
-        r = await http.json(`https://api.jikan.moe/v4/users/${enc(query)}/full`, { notFound: [404, 400], timeout: 5000 });
+        r = await http.json(`https://api.jikan.moe/v4/users/${enc(query)}/full`, { needs: 'data.username', notFound: [404, 400], timeout: 5000 });
       } catch {
         return malPage(query, http);
       }
@@ -699,7 +699,7 @@ export default [
     test: { positive: 'Roblox', negative: NEG_USERNAME },
     async run({ query, http }) {
       if (!/^\w{3,20}$/.test(query)) return null;
-      const r = await http.search('https://users.roblox.com/v1/usernames/users', { method: 'POST', body: { usernames: [query], excludeBannedUsers: false } });
+      const r = await http.search('https://users.roblox.com/v1/usernames/users', { needs: 'data', method: 'POST', body: { usernames: [query], excludeBannedUsers: false } });
       const u = r?.data?.[0];
       if (!u) return null;
       const [d, thumb, followers] = await Promise.all([
@@ -731,7 +731,7 @@ export default [
     test: { positive: 'Notch', negative: NEG_USERNAME },
     async run({ query, http }) {
       if (!/^\w{3,16}$/.test(query)) return null;
-      const d = await http.json(`https://api.minecraftservices.com/minecraft/profile/lookup/name/${enc(query)}`, { notFound: [404, 204, 400] });
+      const d = await http.json(`https://api.minecraftservices.com/minecraft/profile/lookup/name/${enc(query)}`, { needs: 'id', notFound: [404, 204, 400] });
       if (!d || !d.id) return null;
       return {
         id: d.id,
@@ -751,7 +751,7 @@ export default [
     test: { positive: 'Cheese05', negative: NEG_USERNAME },
     async run({ query, http }) {
       if (!/^[\w.-]{2,30}$/.test(query)) return null;
-      const r = await http.json(`https://www.speedrun.com/api/v1/users/${enc(query)}`, { notFound: [404, 400] });
+      const r = await http.json(`https://www.speedrun.com/api/v1/users/${enc(query)}`, { needs: 'data.id', notFound: [404, 400] });
       const d = r?.data;
       if (!d || !d.id) return null;
       const links = ['twitch', 'hitbox', 'youtube', 'twitter', 'speedrunslive'].map((k) => d[k]?.uri && { label: k, url: d[k].uri }).filter(Boolean);
@@ -804,7 +804,7 @@ export default [
     test: { positive: 'hamish', negative: NEG_USERNAME },
     async run({ query, http }) {
       if (!/^[\w-]{2,40}$/.test(query)) return null;
-      const d = await http.json(`https://substack.com/api/v1/user/${enc(query)}/public_profile`, { notFound: [404, 400] , browser: true });
+      const d = await http.json(`https://substack.com/api/v1/user/${enc(query)}/public_profile`, { needs: 'id', notFound: [404, 400] , browser: true });
       if (!d || !d.id) return null;
       const pubs = (d.publicationUsers || []).map((p) => p.publication).filter(Boolean);
       return {
@@ -829,8 +829,10 @@ export default [
     async run({ query, http }) {
       if (!/^[\w-]{3,30}$/.test(query)) return null;
       const q = 'query u($username: String!) { matchedUser(username: $username) { username profile { realName userAvatar aboutMe countryName company school websites ranking reputation } submitStats { acSubmissionNum { difficulty count } } } }';
-      const r = await http.search('https://leetcode.com/graphql', { method: 'POST', body: { query: q, variables: { username: query } }, headers: { referer: 'https://leetcode.com/' }, browser: true });
-      const u = r?.data?.matchedUser;
+      const r = await http.search('https://leetcode.com/graphql', { needs: 'data', method: 'POST', body: { query: q, variables: { username: query } }, headers: { referer: 'https://leetcode.com/' }, browser: true });
+      const u = r.data?.matchedUser;
+      const problem = r.errors?.[0]?.message;
+      if (!u && problem && !/does not exist/i.test(problem)) throw new Error(`LeetCode reported a problem: ${problem}`);
       if (!u) return null;
       const p = u.profile || {};
       const solved = (u.submitStats?.acSubmissionNum || []).find((s) => s.difficulty === 'All')?.count;
@@ -856,7 +858,7 @@ export default [
     test: { positive: 'forgejo', negative: NEG_USERNAME },
     async run({ query, http }) {
       if (!/^[\w.-]{1,40}$/.test(query)) return null;
-      const d = await http.json(`https://codeberg.org/api/v1/users/${enc(query)}`);
+      const d = await http.json(`https://codeberg.org/api/v1/users/${enc(query)}`, { needs: 'login' });
       if (!d || !d.login) return null;
       return {
         id: d.id,
@@ -885,7 +887,7 @@ export default [
     test: { positive: 'sabdfl', negative: NEG_USERNAME },
     async run({ query, http }) {
       if (!/^[a-z0-9][a-z0-9+.-]{1,40}$/.test(query)) return null;
-      const d = await http.json(`https://api.launchpad.net/1.0/~${enc(query)}`, { notFound: [404, 410] });
+      const d = await http.json(`https://api.launchpad.net/1.0/~${enc(query)}`, { needs: 'name', notFound: [404, 410] });
       if (!d || !d.name) return null;
       return {
         username: d.name,
@@ -906,10 +908,10 @@ export default [
     test: { positive: 'julien-c', negative: NEG_USERNAME },
     async run({ query, http }) {
       if (!/^[\w.-]{2,42}$/.test(query)) return null;
-      let d = await http.json(`https://huggingface.co/api/users/${enc(query)}/overview`, { notFound: [404, 401] });
+      let d = await http.json(`https://huggingface.co/api/users/${enc(query)}/overview`, { needs: 'user' });
       let org = false;
       if (!d) {
-        d = await http.json(`https://huggingface.co/api/organizations/${enc(query)}/overview`, { notFound: [404, 401] });
+        d = await http.json(`https://huggingface.co/api/organizations/${enc(query)}/overview`, { needs: 'name' });
         org = Boolean(d);
       }
       if (!d) return null;
@@ -939,7 +941,7 @@ export default [
     test: { positive: 'mixcloud', negative: NEG_USERNAME },
     async run({ query, http }) {
       if (!/^[\w-]{2,40}$/.test(query)) return null;
-      const d = await http.json(`https://api.mixcloud.com/${enc(query)}/`);
+      const d = await http.json(`https://api.mixcloud.com/${enc(query)}/`, { needs: 'username' });
       if (!d || !d.username) return null;
       return {
         username: d.username,
@@ -966,7 +968,7 @@ export default [
     test: { positive: 'Wattpad', negative: NEG_USERNAME },
     async run({ query, http }) {
       if (!/^[\w-]{2,20}$/.test(query)) return null;
-      const d = await http.json(`https://www.wattpad.com/api/v3/users/${enc(query)}?fields=username,name,avatar,description,location,createDate,numFollowers,numFollowing,numStoriesPublished,verified,website,isPrivate`, { notFound: [400, 404], browser: true });
+      const d = await http.json(`https://www.wattpad.com/api/v3/users/${enc(query)}?fields=username,name,avatar,description,location,createDate,numFollowers,numFollowing,numStoriesPublished,verified,website,isPrivate`, { needs: 'username', notFound: [400, 404], says: /not ?found/i, browser: true });
       if (!d || !d.username) return null;
       return {
         username: d.username,
@@ -996,7 +998,7 @@ export default [
     async run({ query, http, env }) {
       if (!/^\w{3,25}$/.test(query)) return null;
       const token = await twitchToken(http, env);
-      const r = await http.search(`https://api.twitch.tv/helix/users?login=${enc(query.toLowerCase())}`, { headers: { 'client-id': env.TWITCH_CLIENT_ID, authorization: `Bearer ${token}` } });
+      const r = await http.search(`https://api.twitch.tv/helix/users?login=${enc(query.toLowerCase())}`, { needs: 'data', headers: { 'client-id': env.TWITCH_CLIENT_ID, authorization: `Bearer ${token}` } });
       const d = r?.data?.[0];
       if (!d) return null;
       return {
@@ -1058,8 +1060,9 @@ export default [
     async run({ query, http }) {
       if (!/^[\w.-]{2,60}$/.test(query)) return null;
       const d = await http.json(`https://archive.org/metadata/@${enc(query.toLowerCase())}`, { timeout: 18000 });
-      const m = d?.metadata;
-      if (!m) return null;
+      if (!d || !Object.keys(d).length) return null; // an empty answer means that there is no such account
+      const m = d.metadata;
+      if (!m) throw unreadable();
       const first = (v) => (Array.isArray(v) ? v[0] : v);
       return {
         username: query.toLowerCase(),

@@ -2,6 +2,7 @@
 // profiles, followed by page checks for sites that only publish HTML.
 import { country, enc, iso, stripHtml, NEG_USERNAME, linksToPivots, socialPivot, unique, num, unreadable } from './util.js';
 import { ALL_TEXT, site } from './site.js';
+import { HttpError, assertAnswer, describeStatus } from '../http.js';
 
 const place = (...parts) => parts.filter(Boolean).join(', ') || undefined;
 const link = (label, url) => (url ? { label, url } : null);
@@ -43,7 +44,7 @@ export default [
     test: { positive: 'NASA', negative: neg },
     async run({ query, http }) {
       if (!/^\w{1,15}$/.test(query)) return null;
-      const d = await http.json(`https://publish.x.com/oembed?url=${enc(`https://x.com/${query}`)}`);
+      const d = await http.json(`https://publish.x.com/oembed?url=${enc(`https://x.com/${query}`)}`, { needs: 'url' });
       if (!d || !d.url) return null;
       return { username: query, profile_url: `https://x.com/${query}`, extra: { Note: 'X confirms that the account exists. Its details need a signed-in visit.' }, raw: { url: d.url } };
     },
@@ -55,7 +56,7 @@ export default [
     test: { positive: 'tiktok', negative: neg },
     async run({ query, http }) {
       if (!/^[\w.]{2,24}$/.test(query)) return null;
-      const d = await http.json(`https://www.tiktok.com/oembed?url=${enc(`https://www.tiktok.com/@${query}`)}`, { notFound: [400, 404] });
+      const d = await http.json(`https://www.tiktok.com/oembed?url=${enc(`https://www.tiktok.com/@${query}`)}`, { needs: 'author_url', notFound: [400, 404] });
       if (!d || !d.author_url) return null;
       return { username: query, name: d.author_name, profile_url: `https://www.tiktok.com/@${query}`, raw: { title: d.title, author_name: d.author_name, author_url: d.author_url } };
     },
@@ -67,7 +68,7 @@ export default [
     test: { positive: 'pinterest', negative: neg },
     async run({ query, http }) {
       if (!/^\w{3,30}$/.test(query)) return null;
-      const u = (await http.json(`https://widgets.pinterest.com/v3/pidgets/users/${enc(query)}/pins/`))?.data?.user;
+      const u = (await http.json(`https://widgets.pinterest.com/v3/pidgets/users/${enc(query)}/pins/`, { needs: 'data.user' }))?.data?.user;
       if (!u) return null;
       return {
         id: u.id,
@@ -89,7 +90,7 @@ export default [
     test: { positive: 'zuck', negative: neg },
     async run({ query, http }) {
       if (!/^[\w.]{1,30}$/.test(query)) return null;
-      const d = await http.json(`https://www.threads.net/.well-known/webfinger?resource=${enc(`acct:${query.toLowerCase()}@threads.net`)}`);
+      const d = await http.json(`https://www.threads.net/.well-known/webfinger?resource=${enc(`acct:${query.toLowerCase()}@threads.net`)}`, { needs: 'subject' });
       if (!d || !d.subject) return null;
       const id = (d.links || []).map((l) => l.href?.match(/\/ap\/users\/(\d+)/)?.[1]).find(Boolean);
       return { id, username: query.toLowerCase(), profile_url: `https://www.threads.net/@${query.toLowerCase()}`, extra: { 'Fediverse sharing': true, Note: 'Only accounts that share to the fediverse can be found this way.' }, raw: d };
@@ -102,7 +103,7 @@ export default [
     test: { positive: 'farcaster', negative: neg },
     async run({ query, http }) {
       if (!/^[a-z0-9][a-z0-9.-]{0,30}$/i.test(query)) return null;
-      const d = await http.json(`https://api.farcaster.xyz/v2/user-by-username?username=${enc(query.toLowerCase())}`, { notFound: [400, 404] });
+      const d = await http.json(`https://api.farcaster.xyz/v2/user-by-username?username=${enc(query.toLowerCase())}`, { needs: 'result.user', notFound: [400, 404] });
       const u = d?.result?.user;
       if (!u?.fid) return null;
       const x = d.result.extras || {};
@@ -134,7 +135,7 @@ export default [
     test: { positive: 'ruud', negative: neg },
     async run({ query, http }) {
       if (!/^\w{3,30}$/.test(query)) return null;
-      const d = await http.json(`https://lemmy.world/api/v3/user?username=${enc(query)}&limit=1`, { notFound: [400, 404] });
+      const d = await http.json(`https://lemmy.world/api/v3/user?username=${enc(query)}&limit=1`, { needs: 'person_view', notFound: [400, 404] });
       const p = d?.person_view?.person;
       if (!p) return null;
       const c = d.person_view.counts || {};
@@ -160,7 +161,7 @@ export default [
     test: { positive: 'jcs', negative: neg },
     async run({ query, http }) {
       if (!/^[\w-]{1,24}$/.test(query)) return null;
-      const d = await http.json(`https://lobste.rs/~${enc(query)}.json`);
+      const d = await http.json(`https://lobste.rs/~${enc(query)}.json`, { needs: 'username' });
       if (!d || !d.username) return null;
       const h = handles({ GitHub: d.github_username, 'X/Twitter': d.twitter_username });
       return {
@@ -184,8 +185,9 @@ export default [
     async run({ query, http }) {
       if (!/^[a-z0-9._=/-]{1,60}$/i.test(query)) return null;
       const mxid = `@${query.toLowerCase()}:matrix.org`;
-      const d = await http.json(`https://matrix-client.matrix.org/_matrix/client/v3/profile/${enc(mxid)}`, { notFound: [400, 403, 404] });
+      const d = await http.json(`https://matrix-client.matrix.org/_matrix/client/v3/profile/${enc(mxid)}`, { notFound: [400, 404] });
       if (!d) return null;
+      if (d.errcode || d.error) throw unreadable();
       return { username: query.toLowerCase(), name: d.displayname, profile_url: `https://matrix.to/#/${mxid}`, extra: { 'Matrix ID': mxid, 'Has avatar': Boolean(d.avatar_url) }, raw: d };
     },
   }),
@@ -226,8 +228,14 @@ export default [
     test: { positive: 'discover', negative: neg },
     async run({ query, http }) {
       if (!/^[a-z0-9-]{3,50}$/i.test(query)) return null;
-      const d = await http.json(`https://public-api.wordpress.com/rest/v1.1/sites/${enc(query.toLowerCase())}.wordpress.com`, { notFound: [403, 404] });
-      if (!d || !d.ID) return null;
+      const site = `${query.toLowerCase()}.wordpress.com`;
+      const r = await http.raw(`https://public-api.wordpress.com/rest/v1.1/sites/${enc(site)}`);
+      if (r.status === 404) return null;
+      if (r.status === 403 && /private blog/i.test(r.text)) return { username: query.toLowerCase(), profile_url: `https://${site}`, private: true, extra: { Note: 'This blog exists, but only its members can read it' } };
+      if (!r.ok) throw new HttpError(r.status, describeStatus(r));
+      assertAnswer(r);
+      const d = r.json();
+      if (!d.ID) throw unreadable();
       return {
         id: d.ID,
         username: query.toLowerCase(),
@@ -248,7 +256,7 @@ export default [
     test: { positive: 'android-developers', negative: neg },
     async run({ query, http }) {
       if (!/^[a-z0-9-]{2,37}$/i.test(query)) return null;
-      const d = await http.json(`https://${query.toLowerCase()}.blogspot.com/feeds/posts/default?alt=json&max-results=1`, { notFound: [401, 403, 404] });
+      const d = await http.json(`https://${query.toLowerCase()}.blogspot.com/feeds/posts/default?alt=json&max-results=1`, { needs: 'feed' });
       const f = d?.feed;
       if (!f) return null;
       const author = f.author?.[0]?.name?.$t;
@@ -271,7 +279,7 @@ export default [
     test: { positive: 'catnose99', negative: neg },
     async run({ query, http }) {
       if (!/^\w{3,20}$/.test(query)) return null;
-      const u = (await http.json(`https://zenn.dev/api/users/${enc(query.toLowerCase())}`))?.user;
+      const u = (await http.json(`https://zenn.dev/api/users/${enc(query.toLowerCase())}`, { needs: 'user' }))?.user;
       if (!u) return null;
       return {
         id: u.id,
@@ -296,7 +304,7 @@ export default [
     test: { positive: 'yaotti', negative: neg },
     async run({ query, http }) {
       if (!/^[\w-]{3,40}$/.test(query)) return null;
-      const u = await http.json(`https://qiita.com/api/v2/users/${enc(query)}`);
+      const u = await http.json(`https://qiita.com/api/v2/users/${enc(query)}`, { needs: 'id' });
       if (!u || !u.id) return null;
       return {
         id: u.permanent_id,
@@ -322,7 +330,7 @@ export default [
     test: { positive: 'info', negative: neg },
     async run({ query, http }) {
       if (!/^\w{3,16}$/.test(query)) return null;
-      const u = (await http.json(`https://note.com/api/v2/creators/${enc(query)}`))?.data;
+      const u = (await http.json(`https://note.com/api/v2/creators/${enc(query)}`, { needs: 'data.urlname' }))?.data;
       if (!u || !u.urlname) return null;
       return {
         id: u.id,
@@ -350,7 +358,7 @@ export default [
     reliable: false, // display names are not unique
     test: { positive: 'Jon Skeet', negative: neg },
     async run({ query, http }) {
-      const d = await http.search(`https://api.stackexchange.com/2.3/users?order=desc&sort=reputation&inname=${enc(query)}&site=stackoverflow&pagesize=20`, { cacheTtl: 3600e3 });
+      const d = await http.search(`https://api.stackexchange.com/2.3/users?order=desc&sort=reputation&inname=${enc(query)}&site=stackoverflow&pagesize=20`, { needs: 'items', cacheTtl: 3600e3 });
       const rows = (d?.items || []).filter((u) => u.display_name?.toLowerCase() === query.toLowerCase()).slice(0, 5);
       if (!rows.length) return null;
       return rows.map((u) => ({
@@ -376,7 +384,7 @@ export default [
     test: { positive: 'atlassian', negative: neg },
     async run({ query, http }) {
       if (!/^[\w-]{2,62}$/.test(query)) return null;
-      const d = await http.json(`https://api.bitbucket.org/2.0/workspaces/${enc(query.toLowerCase())}`, { notFound: [400, 404] });
+      const d = await http.json(`https://api.bitbucket.org/2.0/workspaces/${enc(query.toLowerCase())}`, { needs: 'slug', notFound: [400, 404] });
       if (!d || !d.slug) return null;
       return {
         id: d.uuid,
@@ -397,7 +405,7 @@ export default [
     test: { positive: 'brondsem', negative: neg },
     async run({ query, http }) {
       if (!/^[a-z0-9-]{3,30}$/i.test(query)) return null;
-      const d = await http.json(`https://sourceforge.net/rest/u/${enc(query.toLowerCase())}/profile`);
+      const d = await http.json(`https://sourceforge.net/rest/u/${enc(query.toLowerCase())}/profile`, { needs: 'username' });
       if (!d || !d.username) return null;
       const socials = (d.socialnetworks || []).filter((s) => /^https?:/.test(s.accounturl || '')).map((s) => ({ label: s.socialnetwork, url: s.accounturl }));
       return {
@@ -422,7 +430,7 @@ export default [
     test: { positive: 'lunny', negative: neg },
     async run({ query, http }) {
       if (!/^[\w.-]{1,40}$/.test(query)) return null;
-      const d = await http.json(`https://gitea.com/api/v1/users/${enc(query)}`);
+      const d = await http.json(`https://gitea.com/api/v1/users/${enc(query)}`, { needs: 'login' });
       if (!d || !d.login) return null;
       return {
         id: d.id,
@@ -449,7 +457,7 @@ export default [
     test: { positive: 'y_project', negative: neg },
     async run({ query, http }) {
       if (!/^[\w-]{2,40}$/.test(query)) return null;
-      const d = await http.json(`https://gitee.com/api/v5/users/${enc(query)}`);
+      const d = await http.json(`https://gitee.com/api/v5/users/${enc(query)}`, { needs: 'login' });
       if (!d || !d.login) return null;
       return {
         id: d.id,
@@ -475,7 +483,7 @@ export default [
     test: { positive: 'alexcrichton', negative: neg },
     async run({ query, http }) {
       if (!/^[A-Za-z0-9-]{1,39}$/.test(query)) return null;
-      const u = (await http.json(`https://crates.io/api/v1/users/${enc(query)}`))?.user;
+      const u = (await http.json(`https://crates.io/api/v1/users/${enc(query)}`, { needs: 'user' }))?.user;
       if (!u) return null;
       return {
         id: u.id,
@@ -497,7 +505,7 @@ export default [
     test: { positive: 'tenderlove', negative: neg },
     async run({ query, http }) {
       if (!/^[\w-]{2,40}$/.test(query)) return null;
-      const gems = await http.json(`https://rubygems.org/api/v1/owners/${enc(query)}/gems.json`);
+      const gems = await http.json(`https://rubygems.org/api/v1/owners/${enc(query)}/gems.json`, { needs: Array });
       if (!Array.isArray(gems)) return null;
       const dates = gems.map((g) => g.version_created_at).filter(Boolean).sort();
       return {
@@ -516,7 +524,7 @@ export default [
     test: { positive: 'symfony', negative: neg },
     async run({ query, http }) {
       if (!/^[a-z0-9]([_.-]?[a-z0-9]+)*$/i.test(query)) return null;
-      const d = await http.search(`https://packagist.org/packages/list.json?vendor=${enc(query.toLowerCase())}`);
+      const d = await http.search(`https://packagist.org/packages/list.json?vendor=${enc(query.toLowerCase())}`, { needs: 'packageNames' });
       const names = d?.packageNames || [];
       if (!names.length) return null;
       return { username: query.toLowerCase(), profile_url: `https://packagist.org/packages/${enc(query.toLowerCase())}/`, extra: { Packages: names.length, 'Package names': names.slice(0, 12).join(', ') }, raw: { packages: names.slice(0, 100) } };
@@ -529,7 +537,7 @@ export default [
     test: { positive: 'newtonsoft', negative: neg },
     async run({ query, http }) {
       if (!/^[\w.-]{2,60}$/.test(query)) return null;
-      const d = await http.search(`https://azuresearch-usnc.nuget.org/query?q=${enc(`owner:${query}`)}&take=20`);
+      const d = await http.search(`https://azuresearch-usnc.nuget.org/query?q=${enc(`owner:${query}`)}&take=20`, { needs: 'data' });
       const mine = (d?.data || []).filter((p) => (p.owners || []).some((o) => o.toLowerCase() === query.toLowerCase()));
       if (!mine.length) return null;
       return { username: query, profile_url: `https://www.nuget.org/profiles/${query}`, extra: { Packages: d.totalHits, 'Package names': mine.slice(0, 12).map((p) => p.id).join(', ') }, raw: mine.slice(0, 20).map((p) => ({ id: p.id, version: p.version, authors: p.authors })) };
@@ -542,7 +550,7 @@ export default [
     test: { positive: 'ericmj', negative: neg },
     async run({ query, http }) {
       if (!/^[\w.-]{3,40}$/.test(query)) return null;
-      const d = await http.json(`https://hex.pm/api/users/${enc(query)}`);
+      const d = await http.json(`https://hex.pm/api/users/${enc(query)}`, { needs: 'username' });
       if (!d || !d.username) return null;
       const links = Object.entries(d.handles || {}).filter(([, v]) => /^https?:/.test(v)).map(([k, v]) => ({ label: k, url: v }));
       return {
@@ -567,11 +575,11 @@ export default [
     async run({ query, type, http }) {
       let d;
       if (type === 'email') {
-        const r = await http.json(`https://fastapi.metacpan.org/v1/author/_search?q=${enc(`email:"${query.replace(/["\\]/g, '')}"`)}&size=3`, { notFound: [400] });
+        const r = await http.json(`https://fastapi.metacpan.org/v1/author/_search?q=${enc(`email:"${query.replace(/["\\]/g, '')}"`)}&size=3`, { needs: 'hits.hits', notFound: [400] });
         d = (r?.hits?.hits || []).map((h) => h._source).find((a) => (a?.email || []).some((e) => e.toLowerCase() === query.toLowerCase()));
       } else {
         if (!/^[A-Z][A-Z0-9-]{1,8}$/i.test(query)) return null;
-        d = await http.json(`https://fastapi.metacpan.org/v1/author/${enc(query.toUpperCase())}`);
+        d = await http.json(`https://fastapi.metacpan.org/v1/author/${enc(query.toUpperCase())}`, { needs: 'pauseid' });
       }
       if (!d || !d.pauseid) return null;
       const urls = { github: 'https://github.com/', twitter: 'https://x.com/', stackoverflow: 'https://stackoverflow.com/users/', linkedin: 'https://www.linkedin.com/in/' };
@@ -598,8 +606,9 @@ export default [
     test: { positive: 'yan12125', negative: neg },
     async run({ query, http }) {
       if (!/^[\w.-]{3,40}$/.test(query)) return null;
-      const d = await http.search(`https://aur.archlinux.org/rpc/v5/search/${enc(query)}?by=maintainer`);
-      const rows = d?.results || [];
+      const d = await http.search(`https://aur.archlinux.org/rpc/v5/search/${enc(query)}?by=maintainer`, { needs: 'results' });
+      if (d.error) throw new Error(`The source reported a problem: ${d.error}`);
+      const rows = d.results;
       if (!rows.length) return null;
       const first = Math.min(...rows.map((r) => r.FirstSubmitted).filter(Boolean));
       return {
@@ -617,7 +626,7 @@ export default [
     category: 'Development',
     test: { positive: 'dries', negative: neg },
     async run({ query, http }) {
-      const d = await http.json(`https://www.drupal.org/api-d7/user.json?name=${enc(query)}`, { notFound: [404] });
+      const d = await http.json(`https://www.drupal.org/api-d7/user.json?name=${enc(query)}`, { needs: 'list', notFound: [404] });
       const u = d?.list?.[0];
       if (!u) return null;
       const site = u.field_websites?.[0]?.url;
@@ -644,7 +653,7 @@ export default [
     test: { positive: 'jhoffner', negative: neg },
     async run({ query, http }) {
       if (!/^[\w .-]{2,40}$/.test(query)) return null;
-      const d = await http.json(`https://www.codewars.com/api/v1/users/${enc(query)}`);
+      const d = await http.json(`https://www.codewars.com/api/v1/users/${enc(query)}`, { needs: 'username' });
       if (!d || !d.username) return null;
       return {
         id: d.id,
@@ -664,7 +673,7 @@ export default [
     test: { positive: 'shashank21j', negative: neg },
     async run({ query, http }) {
       if (!/^\w{3,40}$/.test(query)) return null;
-      const u = (await http.json(`https://www.hackerrank.com/rest/contests/master/hackers/${enc(query)}/profile`, { browser: true }))?.model;
+      const u = (await http.json(`https://www.hackerrank.com/rest/contests/master/hackers/${enc(query)}/profile`, { needs: 'model', browser: true }))?.model;
       if (!u || u.deleted) return null;
       const h = handles({ LinkedIn: u.linkedin_url, GitHub: u.github_url });
       return {
@@ -690,7 +699,7 @@ export default [
     test: { positive: 'mbostock', negative: neg },
     async run({ query, http }) {
       if (!/^[\w-]{2,40}$/.test(query)) return null;
-      const u = await http.json(`https://api.observablehq.com/user/@${enc(query.toLowerCase())}`);
+      const u = await http.json(`https://api.observablehq.com/user/@${enc(query.toLowerCase())}`, { needs: 'login' });
       if (!u || !u.login) return null;
       const links = (u.links || []).filter((l) => l?.url).map((l) => ({ label: l.label || l.url, url: l.url }));
       return { id: u.id, username: u.login, name: u.name, bio: u.bio, website: u.home_url, email: u.profile_email, picture_url: u.avatar_url, profile_url: `https://observablehq.com/@${u.login}`, extra: { Pronouns: u.pronouns, Plan: u.tier }, links, pivots: linksToPivots(links), raw: u };
@@ -703,7 +712,7 @@ export default [
     test: { positive: 'trello', negative: neg },
     async run({ query, http }) {
       if (!/^\w{3,40}$/.test(query)) return null;
-      const d = await http.json(`https://trello.com/1/members/${enc(query.toLowerCase())}`, { notFound: [400, 404] });
+      const d = await http.json(`https://trello.com/1/members/${enc(query.toLowerCase())}`, { needs: 'username', notFound: [400, 404] });
       if (!d || !d.username) return null;
       return {
         id: d.id,
@@ -728,7 +737,7 @@ export default [
     test: { positive: 'babel', negative: neg },
     async run({ query, http }) {
       if (!/^[\w-]{2,60}$/.test(query)) return null;
-      const d = await http.json(`https://opencollective.com/${enc(query.toLowerCase())}.json`);
+      const d = await http.json(`https://opencollective.com/${enc(query.toLowerCase())}.json`, { needs: 'slug' });
       if (!d || !d.slug) return null;
       const money = (n) => (n === undefined || n === null ? undefined : `${(n / 100).toLocaleString('en-US')} ${d.currency}`);
       return { username: d.slug, picture_url: d.image, profile_url: `https://opencollective.com/${d.slug}`, extra: { Balance: money(d.balance), 'Yearly income': money(d.yearlyIncome), Backers: d.backersCount }, raw: d };
@@ -741,7 +750,7 @@ export default [
     test: { positive: 'Changaco', negative: neg },
     async run({ query, http }) {
       if (!/^[\w.-]{2,32}$/.test(query)) return null;
-      const d = await http.json(`https://liberapay.com/${enc(query)}/public.json`, { notFound: [404, 410] });
+      const d = await http.json(`https://liberapay.com/${enc(query)}/public.json`, { needs: 'id', notFound: [404, 410] });
       if (!d || !d.id) return null;
       return {
         id: d.id,
@@ -764,7 +773,7 @@ export default [
     test: { positive: 'staff', negative: neg },
     async run({ query, http }) {
       if (!/^[\w-]{2,60}$/.test(query)) return null;
-      const d = await http.json(`https://vimeo.com/api/v2/${enc(query)}/info.json`);
+      const d = await http.json(`https://vimeo.com/api/v2/${enc(query)}/info.json`, { needs: 'id' });
       if (!d || !d.id) return null;
       return {
         id: d.id,
@@ -790,7 +799,7 @@ export default [
     async run({ query, http }) {
       if (!/^[\w.-]{2,60}$/.test(query)) return null;
       const f = 'id,username,screenname,url,description,country,city,created_time,followers_total,following_total,videos_total,avatar_360_url,verified,website_url,twitter_url,facebook_url,instagram_url';
-      const d = await http.json(`https://api.dailymotion.com/user/${enc(query)}?fields=${f}`, { notFound: [400, 404] });
+      const d = await http.json(`https://api.dailymotion.com/user/${enc(query)}?fields=${f}`, { needs: 'id', notFound: [400, 404] });
       if (!d || !d.id) return null;
       return {
         id: d.id,
@@ -818,7 +827,7 @@ export default [
     test: { positive: 'kick', negative: neg },
     async run({ query, http }) {
       if (!/^\w{3,25}$/.test(query)) return null;
-      const d = await http.json(`https://kick.com/api/v2/channels/${enc(query.toLowerCase())}`);
+      const d = await http.json(`https://kick.com/api/v2/channels/${enc(query.toLowerCase())}`, { needs: 'slug' });
       if (!d || !d.slug) return null;
       const u = d.user || {};
       return {
@@ -845,7 +854,7 @@ export default [
     test: { positive: 'bandlab', negative: neg },
     async run({ query, http }) {
       if (!/^[\w.-]{2,40}$/.test(query)) return null;
-      const d = await http.json(`https://www.bandlab.com/api/v1.3/users/${enc(query)}`);
+      const d = await http.json(`https://www.bandlab.com/api/v1.3/users/${enc(query)}`, { needs: 'id' });
       if (!d || !d.id) return null;
       const l = d.links || {};
       return {
@@ -875,7 +884,7 @@ export default [
     test: { positive: 'rob', negative: neg },
     async run({ query, http }) {
       if (!/^[\w .-]{2,64}$/.test(query)) return null;
-      const d = await http.json(`https://api.listenbrainz.org/1/user/${enc(query)}/listen-count`);
+      const d = await http.json(`https://api.listenbrainz.org/1/user/${enc(query)}/listen-count`, { needs: 'payload' });
       if (!d?.payload) return null;
       const last = await http.json(`https://api.listenbrainz.org/1/user/${enc(query)}/listens?count=1`).catch(() => null);
       const at = last?.payload?.latest_listen_ts;
@@ -891,7 +900,7 @@ export default [
     test: { positive: 'CROS', negative: neg },
     async run({ query, http }) {
       if (!/^[\w-]{3,30}$/.test(query)) return null;
-      const p = (await http.json(`https://gamejolt.com/site-api/web/profile/@${enc(query)}`))?.payload;
+      const p = (await http.json(`https://gamejolt.com/site-api/web/profile/@${enc(query)}`, { needs: 'payload.user' }))?.payload;
       const u = p?.user;
       if (!u) return null;
       return {
@@ -917,7 +926,7 @@ export default [
     test: { positive: 'jellysquid3', negative: neg },
     async run({ query, http }) {
       if (!/^[\w-]{2,40}$/.test(query)) return null;
-      const u = await http.json(`https://api.modrinth.com/v2/user/${enc(query)}`);
+      const u = await http.json(`https://api.modrinth.com/v2/user/${enc(query)}`, { needs: 'id' });
       if (!u || !u.id) return null;
       return { id: u.id, username: u.username, name: u.name, bio: u.bio, picture_url: u.avatar_url, profile_url: `https://modrinth.com/user/${u.username}`, creation_date: iso(u.created), extra: { Role: u.role }, raw: u };
     },
@@ -929,7 +938,7 @@ export default [
     test: { positive: 'osk', negative: neg },
     async run({ query, http }) {
       if (!/^[\w-]{3,16}$/.test(query)) return null;
-      const u = (await http.json(`https://ch.tetr.io/api/users/${enc(query.toLowerCase())}`))?.data;
+      const u = (await http.json(`https://ch.tetr.io/api/users/${enc(query.toLowerCase())}`, { needs: 'data.username' }))?.data;
       if (!u || !u.username) return null;
       const c = u.connections || {};
       return {
@@ -956,7 +965,7 @@ export default [
     async run({ query, http }) {
       const id = query.toLowerCase().replace(/[^a-z0-9]/g, '');
       if (!id || id.length > 18) return null;
-      const d = await http.json(`https://pokemonshowdown.com/users/${id}.json`);
+      const d = await http.json(`https://pokemonshowdown.com/users/${id}.json`, { needs: 'registertime' });
       if (!d || !d.registertime) return null;
       return { username: id, name: d.username?.toLowerCase() === id ? undefined : d.username, profile_url: `https://pokemonshowdown.com/users/${id}`, creation_date: iso(d.registertime), extra: { 'Rated formats': Object.keys(d.ratings || {}).length || undefined }, raw: d };
     },
@@ -968,7 +977,7 @@ export default [
     test: { positive: 'Miodec', negative: neg },
     async run({ query, http }) {
       if (!/^[\w.-]{1,16}$/.test(query)) return null;
-      const d = (await http.json(`https://api.monkeytype.com/users/${enc(query)}/profile`))?.data;
+      const d = (await http.json(`https://api.monkeytype.com/users/${enc(query)}/profile`, { needs: 'data.name' }))?.data;
       if (!d || !d.name) return null;
       const s = d.details?.socialProfiles || {};
       return {
@@ -993,7 +1002,7 @@ export default [
     async run({ query, http }) {
       if (!/^[a-z0-9]{2,20}$/i.test(query)) return null;
       const q = 'query($n:String){ User(name:$n){ id name about siteUrl createdAt updatedAt avatar{large} bannerImage statistics{anime{count minutesWatched} manga{count}} } }';
-      const u = (await http.json('https://graphql.anilist.co', { method: 'POST', body: { query: q, variables: { n: query } } }))?.data?.User;
+      const u = (await http.json('https://graphql.anilist.co', { needs: 'data.User', method: 'POST', body: { query: q, variables: { n: query } } }))?.data?.User;
       if (!u) return null;
       return {
         id: u.id,
@@ -1016,7 +1025,7 @@ export default [
     test: { positive: 'vikhyat', negative: neg },
     async run({ query, http }) {
       if (!/^[\w-]{3,40}$/.test(query)) return null;
-      const row = (await http.search(`https://kitsu.app/api/edge/users?filter[slug]=${enc(query.toLowerCase())}`, { headers: { accept: 'application/vnd.api+json' } }))?.data?.[0];
+      const row = (await http.search(`https://kitsu.app/api/edge/users?filter[slug]=${enc(query.toLowerCase())}`, { needs: 'data', headers: { accept: 'application/vnd.api+json' } }))?.data?.[0];
       const a = row?.attributes;
       if (!a) return null;
       return {
@@ -1046,7 +1055,7 @@ export default [
     category: 'Maps',
     test: { positive: 'woodpeck', negative: neg },
     async run({ query, http }) {
-      const d = await http.json(`https://api.openstreetmap.org/api/0.6/changesets.json?display_name=${enc(query)}&limit=100`, { notFound: [400, 404] });
+      const d = await http.json(`https://api.openstreetmap.org/api/0.6/changesets.json?display_name=${enc(query)}&limit=100`, { needs: 'changesets', notFound: [400, 404] });
       if (!d) return null;
       const sets = d.changesets || [];
       const uid = sets[0]?.uid;
@@ -1073,7 +1082,7 @@ export default [
     test: { positive: 'kueda', negative: neg },
     async run({ query, http }) {
       if (!/^[\w-]{3,40}$/.test(query)) return null;
-      const d = await http.search(`https://api.inaturalist.org/v1/users/autocomplete?q=${enc(query)}&per_page=30`);
+      const d = await http.search(`https://api.inaturalist.org/v1/users/autocomplete?q=${enc(query)}&per_page=30`, { needs: 'results' });
       const u = (d?.results || []).find((x) => x.login?.toLowerCase() === query.toLowerCase());
       if (!u) return null;
       return {

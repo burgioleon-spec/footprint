@@ -1,7 +1,7 @@
 // Domain lookups.
 import tls from 'node:tls';
 import * as dns from '../dns.js';
-import { assertPublicUrl, fetchPublic } from '../http.js';
+import { HttpError, assertAnswer, assertPublicUrl, describeStatus, fetchPublic } from '../http.js';
 import { cardField, domainRegistration, findEntity } from './rdap.js';
 import { enc, iso, metaContent, htmlTitle, findEmails, registrable, socialPivot, unique, stripHtml } from './util.js';
 
@@ -40,18 +40,23 @@ export default [
     async run({ query }) {
       // The address lookup decides whether DNS works at all; a failure there is an error, not "no records".
       const a = await dns.resolve4(query);
-      const safe = (p) => p.catch(() => []);
-      const [aaaa, mx, ns, txt, cname, caa, soa, dmarc] = await Promise.all([
-        safe(dns.resolve6(query)),
-        safe(dns.resolveMx(query)),
-        safe(dns.resolveNs(query)),
-        safe(dns.resolveTxt(query)),
-        safe(dns.resolveCname(query)),
-        safe(dns.resolveCaa(query)),
-        dns.resolveSoa(query).catch(() => null),
-        safe(dns.resolveTxt(`_dmarc.${query}`)),
+      const silent = [];
+      const rest = (type, lookup) => lookup.catch(() => (silent.push(type), []));
+      const [aaaa, mx, ns, txt, cname, caa, start, dmarc] = await Promise.all([
+        rest('AAAA', dns.resolve6(query)),
+        rest('MX', dns.resolveMx(query)),
+        rest('NS', dns.resolveNs(query)),
+        rest('TXT', dns.resolveTxt(query)),
+        rest('CNAME', dns.resolveCname(query)),
+        rest('CAA', dns.resolveCaa(query)),
+        rest('SOA', dns.resolveSoa(query)),
+        rest('DMARC', dns.resolveTxt(`_dmarc.${query}`)),
       ]);
-      if (!a.length && !aaaa.length && !mx.length && !ns.length && !soa) return null;
+      const soa = start?.nsname ? start : null;
+      if (!a.length && !aaaa.length && !mx.length && !ns.length && !soa) {
+        if (silent.length) throw new Error(`No answer about these records: ${silent.join(', ')}`);
+        return null;
+      }
       const txts = txt.map((t) => t.join(''));
       const verifications = txts.filter((t) => /verification|verify|site-verification|_domainkey|MS=|atlassian|docusign|facebook-domain|apple-domain|stripe/i.test(t)).map((t) => t.split(/[=:]/)[0]);
       return {
@@ -66,7 +71,8 @@ export default [
           CAA: caa.map((c) => `${c.critical ? '!' : ''}${Object.entries(c).filter(([k]) => k !== 'critical' && k !== 'type').map(([k, v]) => `${k} ${v}`).join(' ')}`).join(', ') || undefined,
           'SOA contact': soa?.hostmaster,
           'Service verifications': unique(verifications).join(', ') || undefined,
-          'TXT records': txts.length,
+          'TXT records': silent.includes('TXT') ? undefined : txts.length,
+          'No answer about': silent.join(', ') || undefined,
         },
         derive: a[0] ? [{ type: 'ip', value: a[0], reason: 'domainIp', from: `IP address of ${query}` }] : [],
         pivots: a.slice(0, 3).map((ip) => ({ type: 'ip', value: ip, label: 'A record' })),
@@ -185,8 +191,12 @@ export default [
     types: ['domain'],
     test: { positive: 'google.com' },
     async run({ query, http }) {
-      const r = await fetchPublic(`https://${query}/.well-known/security.txt`, { signal: http.signal, timeout: 10000, maxBytes: 100_000 }).catch(() => null);
-      if (!r || r.status !== 200 || !/^\s*(contact|expires|policy|encryption)\s*:/im.test(r.text) || /<html/i.test(r.text)) return null;
+      const r = await fetchPublic(`https://${query}/.well-known/security.txt`, { signal: http.signal, timeout: 10000, maxBytes: 100_000 });
+      if (r.status === 404 || r.status === 410) return null;
+      if (r.status !== 200) throw new HttpError(r.status, describeStatus(r));
+      assertAnswer(r);
+      // Many websites answer every address with a page.
+      if (!/^\s*(contact|expires|policy|encryption)\s*:/im.test(r.text) || /<html/i.test(r.text)) return null;
       const field = (k) => [...r.text.matchAll(new RegExp(`^\\s*${k}\\s*:\\s*(.+)$`, 'gim'))].map((m) => m[1].trim());
       const contacts = field('Contact');
       const emails = contacts.filter((c) => /^mailto:/i.test(c)).map((c) => c.slice(7));
@@ -259,15 +269,17 @@ export default [
     timeout: 30000,
     test: { positive: 'mozilla.org' },
     async run({ query, http }) {
-      const limits = { timeout: 14000, cacheTtl: 3600e3, maxBytes: 20_000_000 };
+      const limits = { timeout: 14000, cacheTtl: 3600e3, maxBytes: 20_000_000, needs: Array };
       let source = 'crt.sh';
-      let all = await http.search(`https://crt.sh/?q=${enc(`%.${query}`)}&output=json`, limits).catch(() => []);
+      let unread = false;
+      let all = await http.search(`https://crt.sh/?q=${enc(`%.${query}`)}&output=json`, limits).catch(() => ((unread = true), []));
       // crt.sh is often overloaded, so only believe "no certificates" if the second source agrees.
       if (!all.length) {
         source = 'Cert Spotter';
         const list = await http.search(`https://api.certspotter.com/v1/issuances?domain=${enc(query)}&include_subdomains=true&expand=dns_names&expand=issuer`, limits);
         all = list.map((c) => ({ name_value: (c.dns_names || []).join('\n'), not_before: c.not_before, issuer_name: c.issuer?.name }));
       }
+      if (!all.length && unread) throw new Error('crt.sh did not answer, and Cert Spotter knows no current certificate');
       if (!all.length) return null;
       const names = unique(
         all
@@ -295,7 +307,7 @@ export default [
     test: { positive: 'mozilla.org' },
     async run({ query, http }) {
       const base = `https://web.archive.org/cdx/search/cdx?url=${enc(query)}&output=json&fl=timestamp,original,statuscode`;
-      const [first, last] = await Promise.all([http.search(`${base}&limit=1`, { timeout: 25000 }), http.search(`${base}&limit=-1`, { timeout: 25000 }).catch(() => null)]);
+      const [first, last] = await Promise.all([http.search(`${base}&limit=1`, { needs: Array, timeout: 25000 }), http.search(`${base}&limit=-1`, { needs: Array, timeout: 25000 }).catch(() => null)]);
       if (!Array.isArray(first) || first.length < 2) return null;
       const ts = (row) => row && `${row[0].slice(0, 4)}-${row[0].slice(4, 6)}-${row[0].slice(6, 8)}T${row[0].slice(8, 10) || '00'}:${row[0].slice(10, 12) || '00'}:00Z`;
       const f = ts(first[1]);
@@ -321,7 +333,7 @@ export default [
     test: { positive: 'mozilla.org' },
     async run({ query, http, env }) {
       const headers = env.URLSCAN_API_KEY ? { 'api-key': env.URLSCAN_API_KEY } : {};
-      const r = await http.search(`https://urlscan.io/api/v1/search/?q=${enc(`domain:${query}`)}&size=20`, { headers });
+      const r = await http.search(`https://urlscan.io/api/v1/search/?q=${enc(`domain:${query}`)}&size=20`, { needs: 'results', headers });
       const rows = r?.results || [];
       if (!rows.length) return null;
       const ips = unique(rows.map((x) => x.page?.ip)).slice(0, 6);

@@ -57,7 +57,7 @@ export default [
     async run({ query, type, http }) {
       const kw = type === 'domain' ? query.replace(/^www\./, '') : query;
       if (kw.length < 3) return null;
-      const rows = await http.json(`https://api.ransomware.live/v2/searchvictims/${enc(kw)}`, { timeout: 23000, maxBytes: 15_000_000, notFound: [404] });
+      const rows = await http.json(`https://api.ransomware.live/v2/searchvictims/${enc(kw)}`, { needs: Array, timeout: 23000, maxBytes: 15_000_000, notFound: [404] });
       let list = Array.isArray(rows) ? rows : [];
       if (type === 'domain') {
         const label = kw.split('.')[0];

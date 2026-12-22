@@ -90,15 +90,17 @@ async function readLimited(res, maxBytes) {
  * @returns {Promise<{status:number, ok:boolean, url:string, headers:Headers, text:string, buffer:Buffer, json:()=>any}>}
  */
 export async function request(url, opts = {}) {
-  const canRetry = (opts.method || 'GET') === 'GET' && !opts.noRetry && !opts.signal?.aborted;
   const started = Date.now();
-  const r = await once(url, opts);
-  // Gateways often fail once and then answer, so ask a second time if there is still time.
-  if (canRetry && [500, 502, 503, 504].includes(r.status) && Date.now() - started < 6000) {
-    await new Promise((resolve) => setTimeout(resolve, 700));
-    if (!opts.signal?.aborted) return once(url, opts);
+  // Gateways often fail once, or cut the connection, and then answer. So ask a second time if there is still time.
+  const mayRetry = () => (opts.method || 'GET') === 'GET' && !opts.noRetry && !opts.signal?.aborted && Date.now() - started < 6000;
+  try {
+    const r = await once(url, opts);
+    if (![500, 502, 503, 504].includes(r.status) || !mayRetry()) return r;
+  } catch (err) {
+    if (err.message !== CUT || !mayRetry()) throw err;
   }
-  return r;
+  await new Promise((resolve) => setTimeout(resolve, 700));
+  return once(url, opts);
 }
 
 const SLOW = 'The source did not answer in time';
@@ -208,24 +210,47 @@ export function assertAnswer(r) {
   if (HUMAN_CHECK.test(r.text.slice(0, 50_000))) throw new Error('The site asked for a human check, so this could not be looked up');
 }
 
+const isObject = (v) => v !== null && typeof v === 'object';
+
+/** What the source itself wrote about a problem, or nothing. */
+function complaint(answer) {
+  if (!isObject(answer)) return undefined;
+  const { error, errors, Errors, message, comment } = answer;
+  const words = [error, errors?.[0], Errors?.[0], message, comment].flatMap((v) => (isObject(v) ? [v.message, v.info, v.description, v.detail] : [v]));
+  return words.find((v) => typeof v === 'string' && v.trim())?.trim().slice(0, 140);
+}
+
+/** True if the answer has this field ("data.user"), or is a list (Array). An empty value counts as well. */
+const has = (answer, needs) => (needs === Array ? Array.isArray(answer) : needs.split('.').reduce((v, key) => (isObject(v) ? v[key] : undefined), answer) !== undefined);
+
 /**
  * Build the per-module HTTP client handed to lookup modules.
  * json()/text() return null for "not found" statuses (404 by default) and throw for other failures.
+ *
+ * Two options of json() keep a problem at the source from looking like "nothing found":
+ *   needs  the field that every real answer has. Some sources report a problem as a normal answer without it.
+ *   says   how the source words "not found", for sources that use the same status for other problems too.
  */
 export function createHttp(signal) {
   async function json(url, opts = {}) {
-    const { notFound = [404], ...rest } = opts;
+    const { notFound = [404], needs, says, ...rest } = opts;
     const r = await request(url, { signal, ...rest, headers: { accept: 'application/json', ...(rest.headers || {}) } });
-    if (notFound.includes(r.status) || r.status === 204) return null;
+    if (r.status === 204 || (notFound.includes(r.status) && (!says || says.test(r.text)))) return null;
     if (!r.ok) throw new HttpError(r.status, describeStatus(r));
     assertAnswer(r);
     const t = r.text.trim();
     if (t === 'null') return null;
+    let answer;
     try {
-      return JSON.parse(t);
+      answer = JSON.parse(t);
     } catch {
       throw new Error('The source returned something that is not JSON');
     }
+    if (needs && !has(answer, needs)) {
+      const words = complaint(answer);
+      throw new Error(words ? `The source reported a problem: ${words}` : 'The source sent an answer that Footprint cannot read');
+    }
+    return answer;
   }
 
   /**
@@ -291,7 +316,7 @@ export async function assertPublicUrl(raw) {
     throw new Error('Refusing to fetch a local address');
   }
   const addrs = net.isIP(host) ? [{ address: host }] : await lookup(host).catch(() => []);
-  if (!addrs.length) throw new Error(`Could not resolve ${host}`);
+  if (!addrs.length) throw new Error(`No address is known for ${host}`);
   for (const a of addrs) if (isPrivateIp(a.address)) throw new Error('Refusing to fetch a private or local network address');
   return u;
 }

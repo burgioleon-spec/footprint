@@ -78,15 +78,20 @@ export default [
     test: { positive: 'Linus Torvalds' },
     async run({ query, http, env, options }) {
       const headers = githubHeaders(env);
-      const r = await http.json(`https://api.github.com/search/users?q=${enc(`fullname:"${query}"`)}&per_page=8`, { headers, notFound: [422] });
+      const r = await http.json(`https://api.github.com/search/users?q=${enc(`fullname:"${query}"`)}&per_page=8`, { needs: 'items', headers, notFound: [422] });
       const items = r?.items || [];
+      if (!items.length && r?.incomplete_results) throw new Error('GitHub did not finish the search');
       if (!items.length) return null;
+      const limit = env.GITHUB_TOKEN ? 6 : 3;
       const detailed = [];
-      for (const it of items.slice(0, env.GITHUB_TOKEN ? 6 : 3)) {
-        const u = await http.json(`https://api.github.com/users/${enc(it.login)}`, { headers }).catch(() => null);
-        if (u && (!u.name || nameMatches(query, u.name, options.exactName))) detailed.push(u);
+      const rest = [];
+      let unread;
+      for (const it of items.slice(0, limit)) {
+        const u = await http.json(`https://api.github.com/users/${enc(it.login)}`, { needs: 'login', headers }).catch((err) => void (unread = err));
+        if (u === undefined) rest.push(it);
+        else if (u && (!u.name || nameMatches(query, u.name, options.exactName))) detailed.push(u);
       }
-      const rest = items.slice(env.GITHUB_TOKEN ? 6 : 3).map((it) => ({ login: it.login, avatar_url: it.avatar_url, html_url: it.html_url }));
+      rest.push(...items.slice(limit));
       const out = [
         ...detailed.map((u) => ({
           id: u.id,
@@ -103,8 +108,9 @@ export default [
           extra: { Company: u.company, 'Public repos': u.public_repos, 'X/Twitter': u.twitter_username },
           raw: u,
         })),
-        ...(options.exactName ? [] : rest.map((u) => ({ username: u.login, picture_url: u.avatar_url, profile_url: u.html_url, extra: { Note: 'Name matched by GitHub search; details not loaded' }, raw: u }))),
+        ...(options.exactName ? [] : rest.map((u) => ({ username: u.login, picture_url: u.avatar_url, profile_url: u.html_url, extra: { Note: 'Name matched by GitHub search; details not loaded' }, raw: { login: u.login, id: u.id } }))),
       ];
+      if (!out.length && unread) throw unread;
       return out.length ? out : null;
     },
   },
@@ -115,10 +121,10 @@ export default [
     types: ['name'],
     test: { positive: 'Ada Lovelace' },
     async run({ query, http, options }) {
-      const s = await http.search(`https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${enc(query)}&language=en&uselang=en&type=item&limit=12&format=json`);
+      const s = await http.search(`https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${enc(query)}&language=en&uselang=en&type=item&limit=12&format=json`, { needs: 'search' });
       const ids = (s?.search || []).map((x) => x.id);
       if (!ids.length) return null;
-      const e = await http.search(`https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${ids.join('|')}&props=labels|descriptions|claims|sitelinks&languages=en&sitefilter=enwiki&format=json`);
+      const e = await http.search(`https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${ids.join('|')}&props=labels|descriptions|claims|sitelinks&languages=en&sitefilter=enwiki&format=json`, { needs: 'entities' });
       const people = Object.values(e?.entities || {}).filter((x) => (x.claims?.P31 || []).some((c) => c.mainsnak?.datavalue?.value?.id === 'Q5'));
       const matched = people.filter((p) => nameMatches(query, p.labels?.en?.value, options.exactName)).slice(0, 6);
       if (!matched.length) return null;
@@ -179,9 +185,9 @@ export default [
     async run({ query, http, meta, options }) {
       const first = meta?.first || query.split(' ')[0];
       const last = meta?.last || query.split(' ').pop();
-      if (!first || !last || first === last) return null;
+      if (!first || !last || first === last) throw new Error('Needs a first and a last name');
       const q = `given-names:${first} AND family-name:${last}`;
-      const r = await http.search(`https://pub.orcid.org/v3.0/expanded-search/?q=${enc(q)}&rows=10`, { headers: { accept: 'application/json' } });
+      const r = await http.search(`https://pub.orcid.org/v3.0/expanded-search/?q=${enc(q)}&rows=10`, { needs: 'num-found', headers: { accept: 'application/json' } });
       const rows = (r?.['expanded-result'] || []).filter((x) => nameMatches(query, `${x['given-names'] || ''} ${x['family-names'] || ''}`, options.exactName));
       if (!rows.length) return null;
       return rows.slice(0, 8).map((x) => ({
@@ -204,7 +210,7 @@ export default [
     types: ['name'],
     test: { positive: 'Josiah Carberry' },
     async run({ query, http, options, env }) {
-      const r = await http.search(`https://api.openalex.org/authors?search=${enc(query)}&per-page=10`, { headers: env.OPENALEX_API_KEY ? { authorization: `Bearer ${env.OPENALEX_API_KEY}` } : {} });
+      const r = await http.search(`https://api.openalex.org/authors?search=${enc(query)}&per-page=10`, { needs: 'results', headers: env.OPENALEX_API_KEY ? { authorization: `Bearer ${env.OPENALEX_API_KEY}` } : {} });
       const rows = (r?.results || []).filter((a) => nameMatches(query, a.display_name, options.exactName) || (a.display_name_alternatives || []).some((n) => nameMatches(query, n, options.exactName)));
       if (!rows.length) return null;
       return rows.slice(0, 8).map((a) => {
@@ -229,7 +235,7 @@ export default [
     types: ['name'],
     test: { positive: 'Mark Cuban', negative: 'Qzxvk Wplthhh' },
     async run({ query, http, options }) {
-      const r = await http.json(`https://public.api.bsky.app/xrpc/app.bsky.actor.searchActors?q=${enc(query)}&limit=25`, { notFound: [400] });
+      const r = await http.json(`https://public.api.bsky.app/xrpc/app.bsky.actor.searchActors?q=${enc(query)}&limit=25`, { needs: 'actors', notFound: [400] });
       // Leave out people who ask Bluesky to show their profile to signed-in visitors only.
       const actors = (r?.actors || []).filter((a) => !(a.labels || []).some((l) => l.val === '!no-unauthenticated') && nameMatches(query, a.displayName, options.exactName));
       if (!actors.length) return null;
@@ -279,7 +285,7 @@ export default [
     requires: ['OPENSANCTIONS_API_KEY'],
     test: { positive: 'Vladimir Putin' },
     async run({ query, http, env, options }) {
-      const r = await http.search(`https://api.opensanctions.org/search/default?q=${enc(query)}&limit=10&schema=Person`, { headers: { authorization: `ApiKey ${env.OPENSANCTIONS_API_KEY}` } });
+      const r = await http.search(`https://api.opensanctions.org/search/default?q=${enc(query)}&limit=10&schema=Person`, { needs: 'results', headers: { authorization: `ApiKey ${env.OPENSANCTIONS_API_KEY}` } });
       const rows = (r?.results || []).filter((x) => nameMatches(query, x.caption, options.exactName));
       if (!rows.length) return null;
       const topics = (x) => unique((x.properties?.topics || []).map((t) => TOPICS[t] || t.replace(/^\w+\./, '').replace(/[._]/g, ' ')));
@@ -303,7 +309,7 @@ export default [
     test: { positive: 'Richard Branson' },
     async run({ query, http, env, options }) {
       const auth = Buffer.from(`${env.COMPANIES_HOUSE_API_KEY}:`).toString('base64');
-      const r = await http.search(`https://api.company-information.service.gov.uk/search/officers?q=${enc(query)}&items_per_page=15`, { headers: { authorization: `Basic ${auth}` } });
+      const r = await http.search(`https://api.company-information.service.gov.uk/search/officers?q=${enc(query)}&items_per_page=15`, { needs: 'kind', headers: { authorization: `Basic ${auth}` } });
       const rows = (r?.items || []).filter((x) => nameMatches(query, x.title.replace(/,/g, ' '), options.exactName));
       if (!rows.length) return null;
       return rows.slice(0, 10).map((x) => ({

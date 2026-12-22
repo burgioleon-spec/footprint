@@ -1,11 +1,11 @@
 // Registration data (RDAP): who holds a domain, or a range of IP addresses.
 import { enc, keep } from './util.js';
 
-const OPTIONS = { notFound: [404, 400], headers: { accept: 'application/rdap+json, application/json' }, cacheTtl: 6 * 3600e3 };
+const OPTIONS = { needs: 'objectClassName', notFound: [404, 400], headers: { accept: 'application/rdap+json, application/json' }, cacheTtl: 6 * 3600e3 };
 
 /** Ending of a domain -> address of its registry, as listed by IANA. */
 const registries = keep(24 * 3600e3, async (http) => {
-  const d = await http.search('https://data.iana.org/rdap/dns.json', { shared: true });
+  const d = await http.search('https://data.iana.org/rdap/dns.json', { needs: 'services', shared: true });
   return new Map(d.services.flatMap(([endings, addresses]) => endings.map((e) => [e, addresses.find((a) => a.startsWith('https:'))])));
 });
 

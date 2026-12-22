@@ -27,6 +27,8 @@ const ADDRESS = {
   wikidata: (url) => `${url}&origin=*`,
   wikipedia: (url) => `${url}&origin=*`,
   solana: (url) => url.replace('api.mainnet-beta.solana.com', 'solana-rpc.publicnode.com'),
+  // Tumblr stores an answer together with the permission for the website that asked first. This asks for an answer of our own.
+  tumblr: (url) => `${url}&for=${enc(location.origin)}`,
 };
 
 /** These let a page read what they say about an account, but not that there is no such account. */
@@ -53,7 +55,7 @@ const sanctions = keep(12 * 3600e3, async (http) => {
   return people;
 });
 
-const ransomwareClaims = keep(24 * 3600e3, (http) => http.search('https://raw.githubusercontent.com/joshhighet/ransomwatch/main/posts.json', { timeout: 20000, maxBytes: 10_000_000, shared: true }));
+const ransomwareClaims = keep(24 * 3600e3, (http) => http.search('https://raw.githubusercontent.com/joshhighet/ransomwatch/main/posts.json', { needs: Array, timeout: 20000, maxBytes: 10_000_000, shared: true }));
 
 /** These need another way to ask. */
 const OTHER_WAY = {
@@ -63,7 +65,7 @@ const OTHER_WAY = {
       if (name.endsWith('.eth')) throw new Error('This website can only look up Farcaster names without an ending such as .eth');
       if (!/^[a-z0-9][a-z0-9-]{0,15}$/.test(name)) return null;
       // Every time the name was given to an account, oldest first. Account 0 means that it was given up.
-      const { transfers } = await http.search(`https://fnames.farcaster.xyz/transfers?name=${enc(name)}`);
+      const { transfers } = await http.search(`https://fnames.farcaster.xyz/transfers?name=${enc(name)}`, { needs: 'transfers' });
       const now = transfers.at(-1);
       if (!now?.to) return null;
       return {
@@ -107,14 +109,14 @@ const OTHER_WAY = {
   soundcloud: {
     async run({ query, http }) {
       if (!/^[\w-]{2,40}$/.test(query)) return null;
-      const d = await http.json(`https://soundcloud.com/oembed?format=json&url=${enc(`https://soundcloud.com/${query.toLowerCase()}`)}`);
+      const d = await http.json(`https://soundcloud.com/oembed?format=json&url=${enc(`https://soundcloud.com/${query.toLowerCase()}`)}`, { needs: 'author_url' });
       if (!d?.author_url) return null;
       return { id: d.html?.match(/users%2F(\d+)/)?.[1], username: d.author_url.split('/').pop(), name: d.author_name, bio: d.description, picture_url: d.thumbnail_url, profile_url: d.author_url, raw: { ...d, html: undefined } };
     },
   },
   wayback: {
     async run({ query, http }) {
-      const closest = async (when) => (await http.search(`https://archive.org/wayback/available?url=${enc(query)}${when}`, { timeout: 25000 })).archived_snapshots?.closest;
+      const closest = async (when) => (await http.search(`https://archive.org/wayback/available?url=${enc(query)}${when}`, { needs: 'archived_snapshots', timeout: 25000 })).archived_snapshots?.closest;
       const [first, last] = await Promise.all([closest('&timestamp=19900101'), closest('')]);
       if (!first) throw new Error('The archive named no copy. It answers like this when it has none, but also when it is busy');
       const date = (copy) => copy && iso(copy.timestamp.replace(/^(....)(..)(..)(..)(..)(..)$/, '$1-$2-$3T$4:$5:$6Z'));
@@ -132,8 +134,8 @@ const OTHER_WAY = {
     async run({ query, meta, http }) {
       const first = meta?.first || query.split(' ')[0];
       const last = meta?.last || query.split(' ').pop();
-      if (!first || !last || first === last) return null;
-      const d = await http.search(`https://clinicaltables.nlm.nih.gov/api/npi_idv/v3/search?terms=${enc(`${first} ${last}`)}&sf=name.full&maxList=500&df=NPI,name.full,name.credential,provider_type,addr_practice.city,addr_practice.state,addr_practice.country`);
+      if (!first || !last || first === last) throw new Error('Needs a first and a last name');
+      const d = await http.search(`https://clinicaltables.nlm.nih.gov/api/npi_idv/v3/search?terms=${enc(`${first} ${last}`)}&sf=name.full&maxList=500&df=NPI,name.full,name.credential,provider_type,addr_practice.city,addr_practice.state,addr_practice.country`, { needs: Array });
       // Names are written as LAST, FIRST MIDDLE.
       const same = (full) => {
         const [family = '', given = ''] = full.toLowerCase().split(', ');
@@ -170,7 +172,7 @@ const OTHER_WAY = {
     test: { positive: 'hospital', negative: 'qzxv8k2m9wplt' },
     async run({ query, type, http }) {
       const word = (type === 'domain' ? query.replace(/^www\./, '').split('.')[0] : query).toLowerCase();
-      if (word.length < 3) return null;
+      if (word.length < 3) throw new Error('This name is too short to look for');
       const rows = (await ransomwareClaims(http)).filter((c) => c.post_title.toLowerCase().includes(word)).sort((a, b) => b.discovered.localeCompare(a.discovered));
       return rows.slice(0, 15).map((c) => {
         const date = c.discovered.slice(0, 10);
@@ -192,16 +194,13 @@ export const SOURCES = new Set([...SAME, ...SILENT, ...Object.keys(ADDRESS), ...
 /** The source as a page can use it, or null when it cannot. */
 export function adapt(mod) {
   if (!SOURCES.has(mod.id)) return null;
-  const change = ADDRESS[mod.id];
-  if (change) {
-    const run = ({ http, ...rest }) => mod.run({ ...rest, http: { ...http, json: (url, o) => http.json(change(url), o), search: (url, o) => http.search(change(url), o) } });
-    return { ...mod, run };
-  }
-  if (SILENT.has(mod.id)) {
-    const run = (ctx) => mod.run(ctx).catch((err) => {
-      throw err.hidden ? new Error(`No answer that this page may read. ${mod.name} does this when there is no such account, but also when it refuses to answer`) : err;
-    });
-    return { ...mod, run };
-  }
-  return { ...mod, ...OTHER_WAY[mod.id] };
+  if (OTHER_WAY[mod.id]) return { ...mod, ...OTHER_WAY[mod.id] };
+  const change = ADDRESS[mod.id] || ((url) => url);
+  const run = ({ http, ...rest }) => mod.run({
+    ...rest,
+    http: { ...http, json: (url, o) => http.json(change(url), o), search: (url, o) => http.search(change(url), o), text: (url, o) => http.text(change(url), o) },
+  }).catch((err) => {
+    throw err.hidden && SILENT.has(mod.id) ? new Error(`No answer that this page may read. ${mod.name} does this when there is no such account, but also when it refuses to answer`) : err;
+  });
+  return { ...mod, run };
 }

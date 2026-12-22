@@ -147,10 +147,11 @@ export default [
     async run({ query, meta, http }) {
       const domain = meta?.domain || query.split('@').pop();
       const local = meta?.local || query.split('@')[0];
+      const silent = [];
       const [mx, txt, dmarc, openList] = await Promise.all([
         dns.resolveMx(domain),
-        dns.resolveTxt(domain).catch(() => []),
-        dns.resolveTxt(`_dmarc.${domain}`).catch(() => []),
+        dns.resolveTxt(domain).catch(() => (silent.push('SPF'), [])),
+        dns.resolveTxt(`_dmarc.${domain}`).catch(() => (silent.push('DMARC'), [])),
         DISPOSABLE.has(domain) || FREE_PROVIDERS.has(domain) ? null : http.json(`https://open.kickbox.com/v1/disposable/${enc(domain)}`, { timeout: 6000, cacheTtl: 24 * 3600e3 }).catch(() => null),
       ]);
       const mxHosts = mx.sort((a, b) => a.priority - b.priority).map((m) => m.exchange.toLowerCase());
@@ -172,6 +173,7 @@ export default [
           'MX records': mxHosts.slice(0, 5).join(', ') || undefined,
           SPF: spf,
           'DMARC policy': policy,
+          'No answer about': silent.join(', ') || undefined,
           'Role account': role,
           'Sub-addressing': local.includes('+') ? local.split('+')[1] : undefined,
         },
@@ -193,7 +195,7 @@ export default [
     async run({ query, type, http }) {
       const key = type === 'email' ? md5(query.trim().toLowerCase()) : query;
       if (type !== 'email' && !/^[\w.-]{2,40}$/.test(key)) return null;
-      const r = await http.json(`https://en.gravatar.com/${enc(key)}.json`, { notFound: [404, 400] });
+      const r = await http.json(`https://en.gravatar.com/${enc(key)}.json`, { needs: 'entry', notFound: [404, 400] });
       const e = r?.entry?.[0];
       if (!e) return null;
       const accounts = e.accounts || [];
@@ -230,7 +232,7 @@ export default [
     async run({ query, type, http }) {
       if (type === 'username' && !/^[\w.-]{2,40}$/.test(query)) return null;
       const param = type === 'email' ? `email=${enc(query)}` : `username=${enc(query)}`;
-      const r = await http.json(`https://www.duolingo.com/2017-06-30/users?${param}`, { browser: true, notFound: [400] });
+      const r = await http.json(`https://www.duolingo.com/2017-06-30/users?${param}`, { needs: 'users', browser: true, notFound: [400] });
       const d = r?.users?.[0];
       if (!d) return null;
       const pic = d.picture ? `${d.picture.startsWith('//') ? 'https:' : ''}${d.picture}/xlarge` : undefined;
@@ -268,14 +270,16 @@ export default [
     test: { positive: 'octocat@github.com', negative: 'no-such-mailbox-qzxv8k2m9wplt@example.com' },
     async run({ query, http, env }) {
       const headers = githubHeaders(env);
-      const r = await http.json(`https://api.github.com/search/users?q=${enc(`${query} in:email`)}&per_page=5`, { headers, notFound: [422] });
-      const logins = (r?.items || []).map((i) => i.login);
+      const r = await http.json(`https://api.github.com/search/users?q=${enc(`${query} in:email`)}&per_page=5`, { needs: 'items', headers, notFound: [422] });
+      const accounts = new Map((r?.items || []).map((i) => [i.login, i]));
       const commitAuthors = new Map();
+      let unread = r?.incomplete_results ? new Error('GitHub did not finish the search') : undefined;
       if (env.GITHUB_TOKEN) {
         const c = await http
-          .json(`https://api.github.com/search/commits?q=${enc(`author-email:${query}`)}&per_page=30&sort=author-date`, { headers, notFound: [404, 422] })
-          .catch(() => null);
+          .json(`https://api.github.com/search/commits?q=${enc(`author-email:${query}`)}&per_page=30&sort=author-date`, { needs: 'items', headers, notFound: [404, 422] })
+          .catch((err) => void (unread = err));
         for (const it of c?.items || []) {
+          if (it.author?.login && !accounts.has(it.author.login)) accounts.set(it.author.login, it.author);
           const key = it.author?.login || `name:${it.commit?.author?.name}`;
           const prev = commitAuthors.get(key) || { login: it.author?.login, name: it.commit?.author?.name, count: 0, last: undefined, first: undefined, repos: new Set(), url: it.html_url };
           prev.count++;
@@ -285,14 +289,16 @@ export default [
           if (it.repository?.full_name) prev.repos.add(it.repository.full_name);
           commitAuthors.set(key, prev);
         }
-        for (const a of commitAuthors.values()) if (a.login && !logins.includes(a.login)) logins.push(a.login);
       }
-      if (!logins.length && !commitAuthors.size) return null;
       const profiles = [];
-      for (const login of logins.slice(0, 4)) {
-        const u = await http.json(`https://api.github.com/users/${enc(login)}`, { headers }).catch(() => null);
-        if (!u) continue;
+      for (const [login, account] of [...accounts].slice(0, 4)) {
         const commits = [...commitAuthors.values()].find((a) => a.login === login);
+        const u = await http.json(`https://api.github.com/users/${enc(login)}`, { needs: 'login', headers }).catch((err) => void (unread = err));
+        if (u === undefined) {
+          profiles.push({ id: account.id, username: login, picture_url: account.avatar_url, profile_url: account.html_url, email: query, extra: { 'Matched by': commits ? `Commits authored with this email (${commits.count})` : 'GitHub search for this email', Note: 'The rest of the profile could not be loaded' }, raw: account });
+          continue;
+        }
+        if (!u) continue;
         profiles.push({
           id: u.id,
           username: u.login,
@@ -323,6 +329,7 @@ export default [
           tags: ['Commit author'],
         });
       }
+      if (!profiles.length && unread) throw unread;
       return profiles.length ? profiles : null;
     },
   },
@@ -403,7 +410,9 @@ export default [
     test: { negative: 'no-such-mailbox-qzxv8k2m9wplt@example.com' },
     async run({ query, http }) {
       const r = await http.json(`https://api.xposedornot.com/v1/check-email/${enc(query)}`, { notFound: [404] });
-      const names = (r?.breaches || []).flat().filter(Boolean);
+      if (!r || /not found/i.test(r.Error)) return null;
+      if (!Array.isArray(r.breaches)) throw unreadable();
+      const names = r.breaches.flat().filter(Boolean);
       if (!names.length) return null;
       const all = await http.json('https://api.xposedornot.com/v1/breaches', { cacheTtl: 6 * 3600e3, shared: true }).catch(() => null);
       const byId = new Map((all?.exposedBreaches || []).map((b) => [b.breachID, b]));
@@ -427,7 +436,7 @@ export default [
     requires: ['HIBP_API_KEY'],
     test: { positive: 'account-exists@hibp-integration-tests.com', negative: 'opt-out@hibp-integration-tests.com' },
     async run({ query, http, env }) {
-      const r = await http.json(`https://haveibeenpwned.com/api/v3/breachedaccount/${enc(query)}?truncateResponse=false`, { headers: { 'hibp-api-key': env.HIBP_API_KEY }, notFound: [404] });
+      const r = await http.json(`https://haveibeenpwned.com/api/v3/breachedaccount/${enc(query)}?truncateResponse=false`, { needs: Array, headers: { 'hibp-api-key': env.HIBP_API_KEY }, notFound: [404] });
       if (!r || !r.length) return null;
       return {
         email: query,
@@ -448,7 +457,7 @@ export default [
     requires: ['EMAILREP_API_KEY'],
     test: { positive: 'info@example.com' },
     async run({ query, http, env }) {
-      const r = await http.json(`https://emailrep.io/${enc(query)}`, { headers: { key: env.EMAILREP_API_KEY } });
+      const r = await http.json(`https://emailrep.io/${enc(query)}`, { needs: 'email', headers: { key: env.EMAILREP_API_KEY } });
       if (!r || !r.email) return null;
       const d = r.details || {};
       const day = (s) => (s === 'never' ? undefined : s?.replace(/^(\d\d)\/(\d\d)\/(\d{4})$/, '$3-$1-$2')); // the source writes month/day/year

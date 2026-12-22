@@ -64,6 +64,8 @@ function backwards(ip) {
 export const reverse = async (ip) => (await ask(backwards(ip), 'PTR')).map(host);
 
 export async function lookup(name) {
-  const [v4, v6] = await Promise.all([resolve4(name), resolve6(name).catch(() => [])]);
+  const [four, six] = await Promise.allSettled([resolve4(name), resolve6(name)]);
+  const [v4, v6] = [four.value || [], six.value || []];
+  if (!v4.length && !v6.length && (four.reason || six.reason)) throw four.reason || six.reason;
   return [...v4.map((address) => ({ address, family: 4 })), ...v6.map((address) => ({ address, family: 6 }))];
 }

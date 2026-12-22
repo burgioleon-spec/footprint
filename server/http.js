@@ -189,9 +189,9 @@ async function once(url, opts) {
   return out;
 }
 
-export function describeStatus(status) {
+export function describeStatus({ status, headers }) {
   if (status === 202) return 'The site asked for a human check (HTTP 202)';
-  if (status === 429) return 'Rate limited by the source (HTTP 429)';
+  if (status === 429 || (status === 403 && headers.get('x-ratelimit-remaining') === '0')) return `Too many lookups for this source. Try again later (HTTP ${status})`;
   if (status === 401) return 'The source asks for a sign-in (HTTP 401)';
   if (status === 403) return 'Blocked by the source (HTTP 403)';
   if (status === 451) return 'The source may not show this for legal reasons (HTTP 451)';
@@ -217,7 +217,7 @@ export function createHttp(signal) {
     const { notFound = [404], ...rest } = opts;
     const r = await request(url, { signal, ...rest, headers: { accept: 'application/json', ...(rest.headers || {}) } });
     if (notFound.includes(r.status) || r.status === 204) return null;
-    if (!r.ok) throw new HttpError(r.status, describeStatus(r.status));
+    if (!r.ok) throw new HttpError(r.status, describeStatus(r));
     assertAnswer(r);
     const t = r.text.trim();
     if (t === 'null') return null;
@@ -242,7 +242,7 @@ export function createHttp(signal) {
     const { notFound = [404, 410], ...rest } = opts;
     const r = await request(url, { signal, ...rest });
     if (notFound.includes(r.status)) return null;
-    if (!r.ok) throw new HttpError(r.status, describeStatus(r.status));
+    if (!r.ok) throw new HttpError(r.status, describeStatus(r));
     assertAnswer(r);
     return r;
   }

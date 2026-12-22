@@ -1027,7 +1027,7 @@ export default [
       const d = JSON.parse(/^\s*\{/.test(r.text) ? r.text : '{}');
       if (d.error === 6) return null; // "User not found"
       const u = d.user;
-      if (!u) throw new HttpError(r.status, d.message ? `Last.fm: ${d.message}` : describeStatus(r.status));
+      if (!u) throw new HttpError(r.status, d.message ? `Last.fm: ${d.message}` : describeStatus(r));
       return {
         username: u.name,
         name: u.realname?.trim() || undefined,

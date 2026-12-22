@@ -32,7 +32,7 @@ export function site({ id, name, category, url, pattern, notFoundText, nameFrom,
         if (r.status >= 300 && r.status < 400) return null;
       }
       if (r.status === 404 || r.status === 410) return null;
-      if (r.status !== 200) throw new HttpError(r.status, describeStatus(r.status));
+      if (r.status !== 200) throw new HttpError(r.status, describeStatus(r));
       assertAnswer(r);
       const html = r.text;
       // A real profile page mentions the name somewhere. A maintenance or sign-in page does not.

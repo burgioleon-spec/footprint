@@ -50,20 +50,29 @@ export const showPictures = () => settings.pictures && !settings.calm;
 
 // ---------------------------------------------------------------- requests
 export class SignedOut extends Error {}
+/** Nothing came back from Footprint: it was closed, or its codespace is asleep. */
+export class Stopped extends Error {
+  constructor() {
+    super('Footprint is not answering. Start it again, or open its GitHub codespace again if it runs there.');
+  }
+}
 
 export async function api(path, method = 'GET', body) {
   let r;
+  let data;
   try {
     r = await fetch(`/api${path}`, { method, headers: body === undefined ? {} : { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+    data = await r.json();
   } catch {
-    throw new Error('Footprint is not answering. Check that it is still running on this computer.');
+    throw new Stopped();
   }
-  const data = await r.json().catch(() => null);
+  // Footprint always says what is wrong. Any other failure comes from in between, such as GitHub while a codespace is asleep.
+  if (!r.ok && !data?.error) throw new Stopped();
   if (r.status === 401 && path !== '/session') {
     dispatchEvent(new Event('signedout'));
     throw new SignedOut('Sign in first');
   }
-  if (!r.ok) throw new Error(data?.error || `The server answered with an error (${r.status})`);
+  if (!r.ok) throw new Error(data.error);
   return data;
 }
 
@@ -155,7 +164,7 @@ async function watch() {
   watching = true;
   let misses = 0;
   for (;;) {
-    await new Promise((r) => setTimeout(r, document.hidden ? 1500 : 600));
+    await new Promise((r) => setTimeout(r, misses > 4 ? 3000 : document.hidden ? 1500 : 600));
     const live = [...records.values()].filter((r) => r.status === 'running');
     if (!live.length) break;
     let news;
@@ -163,15 +172,19 @@ async function watch() {
       news = await api(`/updates?c=${live.map((r) => `${r.id}:${r.results.length}`).join(',')}`);
       misses = 0;
     } catch (err) {
-      if (err instanceof SignedOut || ++misses < 20) continue;
-      for (const r of live) Object.assign(r, { status: 'error', error: err.message });
-      live.forEach((r) => changed(r.id));
-      break;
+      // Say so, but keep asking: the search goes on without this page, and its results are there once Footprint answers.
+      if (err instanceof SignedOut || ++misses !== 5) continue;
+      for (const r of live) {
+        r.trouble = err.message;
+        changed(r.id);
+      }
+      continue;
     }
     for (const r of live) {
       const n = news[r.id];
       if (!n) continue;
-      if (n.missing) Object.assign(r, { status: 'error', error: 'The server no longer has this search. It may have been restarted.' });
+      delete r.trouble;
+      if (n.missing) Object.assign(r, { status: 'error', error: 'Footprint no longer has this search. It may have been restarted.' });
       else if (n.from === r.results.length) {
         const { results, from, ...rest } = n;
         Object.assign(r, rest);

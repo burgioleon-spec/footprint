@@ -106,15 +106,15 @@ export default async function page({ main, params: [id, view, extra], title, cur
   function draw() {
     const s = rec.summary;
     const running = rec.status === 'running';
-    const stamp = `${rec.results.length}|${rec.total}|${rec.status}`;
+    const stamp = `${rec.results.length}|${rec.total}|${rec.status}|${rec.trouble || ''}`;
     if (stamp === drawn) return;
     const first = !drawn;
     drawn = stamp;
     ruler.update(rec);
     const took = Math.max(1, Math.round(rec.elapsed_ms / 1000));
-    const state = { running: `Searching. ${rec.completed} of ${plural(rec.total, 'source')} checked.`, done: `Finished in ${plural(took, 'second')}.`, cancelled: 'Stopped early.', error: `The search failed. ${rec.error || ''}` }[rec.status];
+    const state = { running: rec.trouble || `Searching. ${rec.completed} of ${plural(rec.total, 'source')} checked.`, done: `Finished in ${plural(took, 'second')}.`, cancelled: 'Stopped early.', error: `The search failed. ${rec.error || ''}` }[rec.status];
     status.textContent = rec.options?.save === false ? `${state} This search is not saved. Export it if you want to keep it.` : state;
-    if (!running) spoken.textContent = `${state} ${s.found} sources found something.`;
+    spoken.textContent = running ? rec.trouble || '' : `${state} ${s.found} sources found something.`;
     legend.replaceChildren(...[['found', s.found, 'found something'], ['not_found', s.not_found, 'found nothing'], ['error', s.errors, 'failed'], ['skipped', s.skipped, 'not checked']].map(([k, n, label]) => h('a', { href: `#/s/${id}/results/${k}` }, h('i', { class: k }), h('span', {}, h('strong', {}, n), ` ${label}`))));
     const cards = rec.results.reduce((n, r) => n + (r.status === 'found' ? r.front_schemas.length : 0), 0);
     const places = placesOf(rec);

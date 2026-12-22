@@ -46,7 +46,7 @@ GitHub Pages cannot run Footprint, because it only serves fixed files. A codespa
 
 Only you can open that address, signed in to GitHub, as long as port 3000 stays **Private** in the **Ports** panel. That is how GitHub sets it up.
 
-GitHub gives personal accounts a [free amount of time each month](https://docs.github.com/en/billing/concepts/product-billing/github-codespaces). A codespace stops when you leave it unused, and GitHub deletes it, with the searches saved in it, after 30 unused days at most. Expect some more failed sources than at home, because some sites refuse requests from data centres.
+GitHub gives personal accounts a [free amount of time each month](https://docs.github.com/en/billing/concepts/product-billing/github-codespaces). A codespace stops when you leave it unused. To start it again, choose **Code**, then **Codespaces**, then its name; your saved searches are still there. GitHub deletes it, with those searches, after 30 unused days at most. Expect some more failed sources than at home, because some sites refuse requests from data centres.
 
 ### Open it from another device
 

@@ -118,7 +118,7 @@ export default async function page({ main, title, current, params: [presetType, 
     if (mine !== ask) return;
     graphic.light(types.filter(Boolean));
     const unsure = types.filter((t) => !t).length;
-    if (lines.length === 1) hint.textContent = types[0] ? `Looks like ${/^[aeiou]/i.test(word(types[0])) ? 'an' : 'a'} ${word(types[0])}. ${plural(usable(types[0]), 'source')} will be checked.` : 'Choose what kind of clue this is.';
+    if (lines.length === 1) hint.textContent = types[0] ? `Looks like ${/^[aeio]/i.test(word(types[0])) ? 'an' : 'a'} ${word(types[0])}. ${plural(usable(types[0]), 'source')} will be checked.` : 'Choose what kind of clue this is.';
     else hint.textContent = `${count(types.length)} searches: ${[...new Set(types.filter(Boolean))].map((t) => plural(types.filter((x) => x === t).length, word(t))).join(', ')}${unsure ? `. ${unsure} not recognised, so choose a kind` : ''}.`;
   }
 
